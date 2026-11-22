@@ -24,6 +24,8 @@ typedef struct {
     TK_WHILE,
     TK_BREAK,
     TK_CONTINUE,
+    TK_EXTERN,
+    TK_DEF,
 
     TK_RIGHT_PARENTHESIS,
     TK_LEFT_PARENTHESIS,
@@ -33,6 +35,7 @@ typedef struct {
     TK_OP_ASTERISK,
     TK_OP_SLASH,
     TK_OP_ASSIGN,
+    TK_COMMA, //? how to differentiate between different arguments and comma operator?
 
     TK_OP_EQ,
     TK_OP_NE,

@@ -6,8 +6,8 @@
 #include "parser.h"
 
 #include "./memory/managment.h"
-#include "hashmap/hashing.h"
-#include "hashmap/hashmap.h"
+// #include "hashmap/hashing.h"
+// #include "hashmap/hashmap.h"
 #include "lexer.h"
 
 #include <assert.h>
@@ -24,6 +24,7 @@ typedef struct {
 } BPPair;
 
 typedef enum : unsigned char {
+  // infix
   ADD      = 0,
   SUBTRACT = 1,
   MULTIPLY = 2,
@@ -37,10 +38,17 @@ typedef enum : unsigned char {
   GE       = 10,
   AND      = 11,
   OR       = 12,
+  //prefix
+  NEG      = 13,
+  NOT      = 14,
+  // posfix
+  CALL     = 15,
 } OperatorKind;
 
 static union {
   enum BinaryOperatorKind binary;
+  enum UnaryOperatorKind unary;
+  enum NodeKind other;
 } operatorToASTKind[] = {
     [ADD]      = {.binary = BOK_ADD},
     [SUBTRACT] = {.binary = BOK_SUBTRACT},
@@ -55,6 +63,11 @@ static union {
     [GE]       = {.binary = BOK_GE},
     [AND]      = {.binary = BOK_AND},
     [OR]       = {.binary = BOK_OR},
+    // prefix
+    [NEG]      = {.unary = UOK_NEG},
+    [NOT]      = {.unary = UOK_NOT},
+    // postfix
+    [CALL]     = {.other = NK_CALL},
 };
 
 #define attachNext(prev, next) (prev).next = (next)
@@ -70,6 +83,10 @@ static int parse_statement(Parser*, ASTNode**, bool);
 static int parse_if(Parser*, ASTNode**, bool);
 static int parse_while(Parser*, ASTNode**);
 static int parse_block(Parser*, ASTNode**, bool);
+
+static inline int parse_arg(Parser*, ASTNode**);
+static int parse_function_decl(Parser*, ASTNode**);
+static int parse_function(Parser*, ASTNode**);
 
 // creating various nodes
 static inline ASTNode* new_program(size_t, const char*);
@@ -90,8 +107,8 @@ void init_parser(Parser* parser, Lexer* lexer) {
       .lexer = lexer,
       .root  = NULL,
   };
-  hashmap_cleanup(&parser->identifiers);
-  hashmap_init(&parser->identifiers, string_hash, string_cmp);
+  // hashmap_cleanup(&parser->identifiers);
+  // hashmap_init(&parser->identifiers, string_hash, string_cmp);
 }
 
 int parse(Parser* parser, const char* source_filename) {
@@ -107,22 +124,22 @@ int parse(Parser* parser, const char* source_filename) {
   // two-star programming
   ASTNode** last_statement = &(program->children);
   do {
-    status |= parse_statement(parser, last_statement, false);
+    status |= parse_function(parser, last_statement);
     if (*last_statement)
       last_statement = &((*last_statement)->next);
     peek_token(lexer, &token);
   } while (token.kind != TK_EOF);
 
-  if (!program->children) {
-    //todo log no statements error
-    return status | 1;
-  }
-  last_statement = &(program->children);
-  while ((*last_statement)->next) {
-    last_statement = &((*last_statement)->next);
-  }
-  if ((*last_statement)->kind != NK_RETURN)
-    status |= 1;
+  // if (!program->children) {
+  //   //todo log no statements error
+  //   return status | 1;
+  // }
+  // last_statement = &(program->children);
+  // while ((*last_statement)->next) {
+  //   last_statement = &((*last_statement)->next);
+  // }
+  // if ((*last_statement)->kind != NK_RETURN)
+  //   status |= 1;
 
   return status;
 }
@@ -169,14 +186,14 @@ static int parse_decl(Parser* parser, ASTNode** node) {
     status |= 1;
   }
 
-  if (!status) {
-    const char* key = (const char*) decl_node->children->data.asIndentifier.name;
-    if (hashmap_get(&parser->identifiers, key)) {
-      status |= 1; //todo log redefinition error
-    } else {
-      hashmap_insert(&parser->identifiers, key, decl_node);
-    }
-  }
+  // if (!status) {
+  //   const char* key = (const char*) decl_node->children->data.asIndentifier.name;
+  //   if (hashmap_get(&parser->identifiers, key)) {
+  //     status |= 1; //todo log redefinition error
+  //   } else {
+  //     hashmap_insert(&parser->identifiers, key, decl_node);
+  //   }
+  // }
 
   *node = decl_node;
   return status;
@@ -316,10 +333,9 @@ static int parse_expr(Parser* parser, bindingPower min_bp, ASTNode** node) {
     case TK_IDENTIFIER:
       advance_token(lexer);
       lhs = make_identifier_node(&token);
-      if (!hashmap_get((&parser->identifiers), (const char*) lhs->data.asIndentifier.name))
-        status |= 1;
+      // if (!hashmap_get((&parser->identifiers), (const char*) lhs->data.asIndentifier.name))
+      //   status |= 1;
       break;
-
     case TK_INT_LITERAL:
     case TK_TRUE:
     case TK_FALSE:
@@ -341,7 +357,7 @@ static int parse_expr(Parser* parser, bindingPower min_bp, ASTNode** node) {
 
     case TK_OP_MINUS:
     case TK_OP_NOT:
-      bindingPower r_bp = 100; //TODO
+      bindingPower r_bp = 100; //TODO(self): actual binding power for prefix operators (and use OperatorKind!)
       ASTNode* rhs;
       advance_token(lexer);
       lhs = make_unary_operator_node(&token);
@@ -357,8 +373,10 @@ static int parse_expr(Parser* parser, bindingPower min_bp, ASTNode** node) {
 
   while (true) {
     peek_token(lexer, &token);
+    bool is_postfix = false;
     OperatorKind op;
     switch (token.kind) {
+      case TK_COMMA:
       case TK_RIGHT_PARENTHESIS:
       case TK_EOS:
       case TK_EOF:
@@ -404,6 +422,11 @@ static int parse_expr(Parser* parser, bindingPower min_bp, ASTNode** node) {
         op = OR;
         break;
 
+      case TK_LEFT_PARENTHESIS:
+        op         = CALL;
+        is_postfix = true;
+        break;
+
       default:
         status |= 1;
         *node = make_error_node(&token);
@@ -411,6 +434,51 @@ static int parse_expr(Parser* parser, bindingPower min_bp, ASTNode** node) {
     }
 
     // postfix block goes here
+    if (is_postfix) {
+      assert(op == CALL);
+      if (200 < min_bp) //TODO(self): make it use actual binding power, ffs
+        break;
+      advance_token(lexer);
+
+      ASTNode* res = newNode();
+
+      *res = (ASTNode) {
+          .kind     = NK_CALL,
+          .offset   = token.offset,
+          .children = lhs,
+          .next     = NULL,
+      };
+
+      ASTNode** last_statement = &lhs->next;
+      peek_token(lexer, &token);
+      if (token.kind != TK_RIGHT_PARENTHESIS) {
+        while (true) {
+          status |= parse_expr(parser, 0, last_statement);
+          last_statement = &(*last_statement)->next;
+          peek_token(lexer, &token);
+          if (token.kind == TK_COMMA) {
+            advance_token(lexer);
+            continue;
+          }
+          if (token.kind == TK_RIGHT_PARENTHESIS || token.kind == TK_EOF) {
+            break;
+          }
+          status |= 1;
+          *last_statement = make_error_node(&token); //todo: unexpected token error
+          last_statement  = &(*last_statement)->next;
+          advance_token(lexer);
+        }
+        if (token.kind == TK_EOF) {
+          status |= 1;
+          continue;
+        }
+      }
+      assert(token.kind == TK_RIGHT_PARENTHESIS);
+      advance_token(lexer);
+
+      lhs = res;
+      continue;
+    }
 
     ASTNode* res = make_binary_operator_node(&token, op);
     BPPair bp    = infix_binding_power(op);
@@ -423,13 +491,13 @@ static int parse_expr(Parser* parser, bindingPower min_bp, ASTNode** node) {
     res->children = lhs;
     lhs->next     = rhs;
 
-    if (res->data.asBinaryOperator.kind == BOK_ASSIGN) {
-      if (lhs->kind == NK_IDENTIFIER) {
-        ASTNode* decl = hashmap_get(&parser->identifiers, (const char*) lhs->data.asIndentifier.name);
-        if (!decl || decl->kind != NK_DECLARE || decl->data.asDeclaration.type == DT_VAL)
-          status |= 1;
-      }
-    }
+    // if (res->data.asBinaryOperator.kind == BOK_ASSIGN) {
+    //   if (lhs->kind == NK_IDENTIFIER) {
+    //     ASTNode* decl = hashmap_get(&parser->identifiers, (const char*) lhs->data.asIndentifier.name);
+    //     if (!decl || decl->kind != NK_DECLARE || decl->data.asDeclaration.type == DT_VAL)
+    //       status |= 1;
+    //   }
+    // }
 
     lhs = res;
     // continue;
@@ -441,7 +509,6 @@ end:
   return status;
 }
 
-//todo: rethink behaviour regarding skipping in case of an error
 static int parse_statement(Parser* parser, ASTNode** node, bool is_loop) {
   int status   = 0;
   Lexer* lexer = parser->lexer;
@@ -471,12 +538,12 @@ static int parse_statement(Parser* parser, ASTNode** node, bool is_loop) {
       status |= parse_while(parser, node);
       return status; // no ; needed
     case TK_BREAK:
-      status |= is_loop ? 0 : 1;
+      // status |= is_loop ? 0 : 1;
       *node = make_break_node(&token);
       advance_token(lexer);
       break;
     case TK_CONTINUE:
-      status |= !is_loop;
+      // status |= !is_loop;
       *node = make_continue_node(&token);
       advance_token(lexer);
       break;
@@ -510,6 +577,9 @@ static int parse_statement(Parser* parser, ASTNode** node, bool is_loop) {
     case TK_OP_AND:
     case TK_OP_OR:
     case TK_BLOCK_END:
+    case TK_COMMA:
+    case TK_EXTERN:
+    case TK_DEF:
       status |= 1;
       advance_token(lexer);
       *node = make_error_node(&token);
@@ -532,6 +602,121 @@ static int parse_statement(Parser* parser, ASTNode** node, bool is_loop) {
     advance_token(lexer);
   }
 
+  return status;
+}
+
+static inline int parse_arg(Parser* parser, ASTNode** node) {
+  int status   = 0;
+  Lexer* lexer = parser->lexer;
+
+  Token token;
+  peek_token(lexer, &token);
+  if (token.kind == TK_IDENTIFIER) {
+    *node = make_identifier_node(&token);
+    advance_token(lexer);
+  } else {
+    *node = make_error_node(&token);
+    status |= 1;
+  }
+  return status;
+}
+
+// processes only prototype, doesn't ensure semi at the end
+static int parse_function_decl(Parser* parser, ASTNode** node) {
+  int status   = 0;
+  Lexer* lexer = parser->lexer;
+
+  Token token;
+  get_token(lexer, &token);
+  assert(token.kind == TK_DEF || token.kind == TK_EXTERN);
+  size_t start_offset = token.offset;
+
+  bool is_extern = false;
+  if (token.kind == TK_EXTERN) {
+    is_extern = true;
+    get_token(lexer, &token);
+  }
+
+  if (token.kind != TK_DEF) {
+    *node = make_error_node(&token);
+    return 1;
+  }
+
+  ASTNode* fdecl_node = newNode();
+
+  *fdecl_node = (ASTNode) {
+      .kind                          = NK_FUNC_DECL,
+      .offset                        = start_offset,
+      .next                          = NULL,
+      .children                      = NULL,
+      .data.asFunctionDecl.is_extern = is_extern,
+  };
+
+  get_token(lexer, &token);
+  if (token.kind == TK_IDENTIFIER) {
+    fdecl_node->children = make_identifier_node(&token);
+  } else {
+    fdecl_node->children = make_error_node(&token);
+  }
+
+  peek_token(lexer, &token);
+  if (token.kind != TK_LEFT_PARENTHESIS) {
+    status |= 1;
+  }
+  advance_token(lexer);
+
+  ASTNode** last_statement = &fdecl_node->children->next;
+  peek_token(lexer, &token);
+  if (token.kind != TK_RIGHT_PARENTHESIS) {
+    while (true) {
+      status |= parse_arg(parser, last_statement);
+      last_statement = &(*last_statement)->next;
+      peek_token(lexer, &token);
+
+      if (token.kind == TK_COMMA) {
+        advance_token(lexer);
+        peek_token(lexer, &token);
+      } else if (token.kind == TK_RIGHT_PARENTHESIS) {
+        break;
+      } else {
+        status |= 1;
+        break;
+      }
+    }
+  }
+
+  advance_token(lexer);
+  *node = fdecl_node;
+  return status;
+}
+
+static int parse_function(Parser* parser, ASTNode** node) {
+  int status   = 0;
+  Lexer* lexer = parser->lexer;
+  ASTNode* fdecl_node;
+
+  status |= parse_function_decl(parser, &fdecl_node);
+
+  Token token;
+  peek_token(lexer, &token);
+  if (token.kind == TK_EOS) {
+    advance_token(lexer);
+    *node = fdecl_node;
+    return status;
+  }
+
+  ASTNode* fdef_node = newNode();
+
+  *fdef_node = (ASTNode) {
+      .kind     = NK_FUNC_DEF,
+      .offset   = fdecl_node->offset,
+      .children = fdecl_node,
+      .next     = NULL,
+  };
+
+  status |= parse_statement(parser, &fdecl_node->next, false);
+
+  *node = fdef_node;
   return status;
 }
 
@@ -695,5 +880,10 @@ static inline BPPair infix_binding_power(OperatorKind op) {
     case MULTIPLY:
     case DIVIDE:
       return (BPPair) {13, 14};
+    case NEG:
+    case NOT:
+    case CALL:
+      assert(false); // should be unreachable, but reaching __builtin_unreachable is UB and this is easier to debug;
+      break;
   }
 }

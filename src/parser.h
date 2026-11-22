@@ -1,10 +1,12 @@
 #ifndef PARSER_H
 #define PARSER_H
 
-#include "hashmap/hashmap.h"
+// #include "hashmap/hashmap.h"
 #include "lexer.h"
 
 #include <stdint.h>
+
+struct ASTNode;
 
 typedef struct {
   int64_t value;
@@ -63,6 +65,10 @@ typedef struct {
   char placeholder;
 } ErrorData;
 
+typedef struct {
+  bool is_extern;
+} FunctionDeclData;
+
 typedef struct ASTNode {
   enum NodeKind : unsigned char {
     NK_NIL = 0,
@@ -75,7 +81,11 @@ typedef struct ASTNode {
     NK_WHILE,
     NK_BREAK,
     NK_CONTINUE,
-    NK_BLOCK, //? is it really needed? cant i just chain statements?
+    NK_BLOCK,
+
+    NK_FUNC_DECL,
+    NK_FUNC_DEF,
+    NK_CALL, // seems like [], (), {} operators are generalisable, but is there a point? (for future redefinition?)
 
     NK_INT_LITERAL,
     NK_BOOL_LITERAL,
@@ -99,15 +109,16 @@ typedef struct ASTNode {
     IdentifierData asIndentifier;
     ErrorData asError;
     ProgramData asProgram;
+    FunctionDeclData asFunctionDecl;
   } data;
 
 } ASTNode;
 
-HashmapDef(char, ASTNode) StrNodeMap;
+// HashmapDef(char, ASTNode) StrNodeMap;
 
 typedef struct {
   Lexer* lexer;
-  StrNodeMap identifiers;
+  // StrNodeMap identifiers;
   ASTNode* root;
 } Parser;
 

@@ -23,6 +23,8 @@ static const char* token_string[] = {
     [TK_WHILE]      = "WHILE",
     [TK_BREAK]      = "BREAK",
     [TK_CONTINUE]   = "CONTINUE",
+    [TK_EXTERN]     = "EXTERN",
+    [TK_DEF]        = "DEF",
 
     [TK_RIGHT_PARENTHESIS] = "RPAREN",
     [TK_LEFT_PARENTHESIS]  = "LPAREN",
@@ -32,6 +34,7 @@ static const char* token_string[] = {
     [TK_OP_ASTERISK] = "MULT",
     [TK_OP_SLASH]    = "DIV",
     [TK_OP_ASSIGN]   = "ASSIGN",
+    [TK_COMMA]       = "COMMA",
 
     [TK_OP_EQ] = "EQ",
     [TK_OP_NE] = "NE",
@@ -68,6 +71,10 @@ static const char* ast_string[] = {
     [NK_CONTINUE]     = "Continue",
     [NK_BLOCK]        = "Block",
     [NK_BOOL_LITERAL] = "BoolLiteral",
+
+    [NK_FUNC_DECL] = "ExternDecl",
+    [NK_FUNC_DEF]  = "FuncDecl",
+    [NK_CALL]      = "Call",
 };
 
 size_t* binsearch(size_t* l, size_t* r, size_t v) {
@@ -134,8 +141,15 @@ void output_ast_r(FILE* output, ASTNode* ast, SizeVec* newlineVec) {
   fprintf(output, "\"line\":%u,\"column\":%u,", line, column);
 
   fputs("\"elems\":[", output);
-  if (ast->children)
-    output_ast_r(output, ast->children, newlineVec);
+  if (ast->children) {
+    if (ast->kind == NK_FUNC_DEF) {
+      output_ast_r(output, ast->children->children, newlineVec); // name, params
+      fputc(',', output);
+      output_ast_r(output, ast->children->next, newlineVec); // body
+    } else {
+      output_ast_r(output, ast->children, newlineVec);
+    }
+  }
   fputs("]}", output);
   if (ast->next) {
     fputc(',', output);

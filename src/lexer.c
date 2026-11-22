@@ -20,7 +20,6 @@
 
 #define KEYWORD(keyword, token) {(keyword), sizeof(keyword) - sizeof(char), (token)}
 
-// static inline int next_token(Lexer*, const Token**);
 static inline int read_token(Lexer*);
 static inline int skip_insignificant(Lexer*, size_t*);
 static inline int makeOperatorToken(Lexer*);
@@ -36,6 +35,7 @@ static struct {
   enum TokenKind kind;
 } keywords[] = {
     KEYWORD("if", TK_IF),
+    KEYWORD("def", TK_DEF),
     KEYWORD("val", TK_VAL),
     KEYWORD("var", TK_VAR),
     KEYWORD("else", TK_ELSE),
@@ -43,6 +43,7 @@ static struct {
     KEYWORD("false", TK_FALSE),
     KEYWORD("while", TK_WHILE),
     KEYWORD("break", TK_BREAK),
+    KEYWORD("extern", TK_EXTERN),
     KEYWORD("return", TK_RETURN),
     KEYWORD("continue", TK_CONTINUE),
 };
@@ -137,6 +138,11 @@ static inline int read_token(Lexer* lexer) {
       advance(src);
       break;
 
+    case ',':
+      token->kind = TK_COMMA;
+      advance(src);
+      break;
+
     case '\0':
       token->kind = TK_EOF;
       break;
@@ -164,20 +170,6 @@ static inline int read_token(Lexer* lexer) {
   return status;
 }
 
-// static inline const char* skip_to(Lexer* lexer, const char target) {
-//   const char* src = current_source(lexer);
-
-//   char c;
-//   while ((c = peek(src)) && c != target) {
-//     if (c == '\n') {
-//       size_t offset = lexer->offset + (src - current_source(lexer));
-//       vecPush(&lexer->source_meta.newlines, offset);
-//     }
-//     advance(src);
-//   } //todo IN NEED OF REWRITE (comments skip)
-//   return src;
-// }
-
 // skips any whitespaces and comments
 static inline int skip_insignificant(Lexer* lexer, size_t* errorneous_offset) {
   __label__ end;
@@ -193,54 +185,6 @@ static inline int skip_insignificant(Lexer* lexer, size_t* errorneous_offset) {
   char c;
   size_t block_start_offset = (size_t) ~0;
   while ((c = peek(src))) {
-    /*
-    if (isspace(c)) {
-      advance(src);
-      if (c == '\n') {
-        size_t offset = lexer->offset + (src - current_source(lexer));
-        vecPush(&lexer->source_meta.newlines, offset);
-      }
-    } else if (c == '/') {
-      char cc = peekOne(src);
-      if (!cc)
-        break;
-
-      if (cc == '/') {
-        // advanceTwo(src);
-        src = skip_to(src, '\n');
-        if (*src == '\n') { //! check
-          size_t offset = lexer->offset + (src - current_source(lexer));
-          vecPush(&lexer->source_meta.newlines, offset);
-        }
-        advance(src);
-      } else if (cc == '*') {
-        const char* block_comment_start = src;
-        advanceTwo(src);
-        do {
-          src = skip_to(lexer, '*');
-          if (!peek(src)) {
-            status             = 1;
-            *errorneous_offset = block_comment_start - lexer->source + lexer->offset;
-            break;
-          }
-          advance(src);
-          if (!peek(src)) {
-            status             = 1;
-            *errorneous_offset = block_comment_start - lexer->source + lexer->offset;
-            break;
-          }
-          if (peek(src) == '/') {
-            advance(src);
-            break;
-          }
-        } while (true);
-      } else {
-        break;
-      }
-    } else {
-      break;
-    }
-    */
     if (c == '\n') {
       size_t offset = lexer->offset + (src - current_source(lexer));
       vecPush(&lexer->source_meta.newlines, offset);
@@ -249,10 +193,6 @@ static inline int skip_insignificant(Lexer* lexer, size_t* errorneous_offset) {
       case NORMAL:
         if (isspace(c)) {
           advance(src);
-          // if (c == '\n') {
-          //   size_t offset = lexer->offset + (src - current_source(lexer));
-          //   vecPush(&lexer->source_meta.newlines, offset);
-          // }
           break;
         } else if (c == '/') {
           char cc = peekOne(src);
@@ -271,8 +211,6 @@ static inline int skip_insignificant(Lexer* lexer, size_t* errorneous_offset) {
 
       case LINE_COMMENT:
         if (c == '\n') {
-          // size_t offset = lexer->offset + (src - current_source(lexer));
-          // vecPush(&lexer->source_meta.newlines, offset);
           mode = NORMAL;
         }
         advance(src);
@@ -437,7 +375,7 @@ static inline int makeIdentifierToken(Lexer* lexer) {
 
   String string = {};
   char c;
-  while (isalnum(c = peek(src))) {
+  while (isalnum(c = peek(src)) || c == '_') {
     advance(src);
     vecPush(&string, c);
   }
