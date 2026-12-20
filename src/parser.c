@@ -612,7 +612,18 @@ static inline int parse_arg(Parser* parser, ASTNode** node) {
   Token token;
   peek_token(lexer, &token);
   if (token.kind == TK_IDENTIFIER) {
-    *node = make_identifier_node(&token);
+    ASTNode* param_node = newNode();
+
+    *param_node = (ASTNode) {
+        .kind               = NK_DECLARE,
+        .offset             = token.offset,
+        .next               = NULL,
+        .children           = NULL,
+        .data.asDeclaration = {.type = DT_PARAM},
+    };
+
+    param_node->children = make_identifier_node(&token);
+    *node                = param_node;
     advance_token(lexer);
   } else {
     *node = make_error_node(&token);

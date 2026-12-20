@@ -2,6 +2,7 @@
 #include "lexer.h"
 #include "output.h"
 #include "parser.h"
+#include "sema.h"
 
 #include <bits/getopt_core.h>
 #include <getopt.h>
@@ -65,7 +66,10 @@ usage:
   if (parser_file)
     output_ast(parser_file, parser.root, &newlines);
 
-  int status = lexer_status || parser_status;
+  // int sema_status = 0;
+  int sema_status = check(&parser);
+
+  int status = lexer_status || parser_status || sema_status;
   if (status) {
     return status;
   }

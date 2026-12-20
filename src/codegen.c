@@ -4,6 +4,7 @@
 #include "hashmap/hashmap.h"
 #include "memory/managment.h"
 #include "parser.h"
+#include "vector/vector.h"
 
 #include <alloca.h>
 #include <assert.h>
@@ -19,55 +20,150 @@ typedef struct {
   size_t uses;
 } IdentifierMeta;
 
-HashmapDef(char, IdentifierMeta) IdentMetaTable;
+HashmapDef(char, IdentifierMeta) MetaTable;
+VecDef(MetaTable) MetaStack;
 
-static inline int generate_statement(FILE*, ASTNode*, IdentMetaTable*, const char*, const char*);
-static int generate_return(FILE*, ASTNode*, IdentMetaTable*);
-static int generate_declaration(FILE*, ASTNode*, IdentMetaTable*);
-static int generate_expression(FILE*, ASTNode*, IdentMetaTable*, const char**);
+#define current_table(stack) (vecGetPtr((stack), vecSize((stack)) - 1))
+
+static inline int generate_statement(FILE*, ASTNode*, MetaStack*, const char*, const char*);
+static int generate_return(FILE*, ASTNode*, MetaStack*);
+static int generate_declaration(FILE*, ASTNode*, MetaStack*);
+static int generate_expression(FILE*, ASTNode*, MetaStack*, const char**);
+static inline int generate_function(FILE*, ASTNode*, MetaStack*);
+static inline int generate_function_declaration(FILE*, ASTNode*, MetaStack*);
 
 static inline int generate_int_literal(ASTNode*, const char**);
-static inline int generate_identifier(FILE*, ASTNode*, IdentMetaTable*, const char**);
-static inline int generate_unary(FILE*, ASTNode*, IdentMetaTable*, const char**);
-static inline int generate_binary(FILE*, ASTNode*, IdentMetaTable*, const char**);
-static inline int generate_assignment(FILE*, ASTNode*, IdentMetaTable*, const char**);
-static inline int generate_if(FILE*, ASTNode*, IdentMetaTable*, const char*, const char*); // for now, if is not an expression
-static inline int generate_while(FILE*, ASTNode*, IdentMetaTable*);                        // while is not an expression for now too
+static inline int generate_identifier(FILE*, ASTNode*, MetaStack*, const char**);
+static inline int generate_unary(FILE*, ASTNode*, MetaStack*, const char**);
+static inline int generate_binary(FILE*, ASTNode*, MetaStack*, const char**);
+static inline int generate_assignment(FILE*, ASTNode*, MetaStack*, const char**);
+static inline int generate_if(FILE*, ASTNode*, MetaStack*, const char*, const char*); // for now, if is not an expression
+static inline int generate_while(FILE*, ASTNode*, MetaStack*);                        // while is not an expression for now too
 static inline int generate_branch(FILE*, const char*);
 static inline int generate_bool_literal(ASTNode*, const char**);
-static inline int generate_block(FILE*, ASTNode*, IdentMetaTable*, const char*, const char*);
+static inline int generate_block(FILE*, ASTNode*, MetaStack*, const char*, const char*);
+static inline int generate_call(FILE*, ASTNode*, MetaStack*, const char**);
+
+static IdentifierMeta* get_meta(const char*, MetaStack*);
 
 int generate_llvm_ir(FILE* file, ASTNode* ast) {
   if (!ast || ast->kind != NK_PROGRAM)
     return -1;
 
-  IdentMetaTable ident_meta;
+  MetaStack meta_stack = {};
+  vecZero(&meta_stack);
+  MetaTable* global = current_table(&meta_stack);
   // hashmap_cleanup(&ident_meta);
-  hashmap_init(&ident_meta, string_hash, string_cmp);
+  hashmap_init(global, string_hash, string_cmp);
 
   fprintf(file,
           "; ModuleID = 'spl'\n"
           "source_filename = \"%s\"\n"
           "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n"
           "target triple = \"x86_64-unknown-linux-gnu\"\n"
-          "\n"
-          "define i64 @main() {\n"
-          "entry:\n",
+          "\n",
           ast->data.asProgram.filename);
 
   int status     = 0;
   ASTNode** next = &ast->children;
   while (*next) {
-    status |= generate_statement(file, *next, &ident_meta, NULL, NULL);
+    status |= generate_function_declaration(file, *next, &meta_stack);
     next = &((*next)->next);
   }
+
+  next = &ast->children;
+  while (*next) {
+    status |= generate_function(file, *next, &meta_stack);
+    next = &((*next)->next);
+  }
+
+  return status;
+}
+
+static inline int generate_function_declaration(FILE* file, ASTNode* node, MetaStack* meta) {
+  assert(node->kind == NK_FUNC_DECL || node->kind == NK_FUNC_DEF);
+
+  if (node->kind == NK_FUNC_DEF) {
+    node = node->children;
+  }
+  assert(node->kind == NK_FUNC_DECL);
+
+  const char* name = node->children->data.asIndentifier.name;
+  if (node->data.asFunctionDecl.is_extern) {
+    fprintf(file, "declare i64 @%s(", name);
+    ASTNode* arg = node->children->next;
+    while (arg) {
+      fprintf(file, "i64");
+      if (arg->next) {
+        fputc(',', file);
+      }
+      arg = arg->next;
+    }
+    fputs(")\n", file);
+  }
+
+  char* ir_name = smalloc(sizeof(char) * (strlen(name) + 2));
+  sprintf(ir_name, "@%s", name);
+  IdentifierMeta* metadata = (IdentifierMeta*) smalloc(sizeof(IdentifierMeta));
+  *metadata                = (IdentifierMeta) {.uses = 0, .ir_name = ir_name};
+
+  MetaTable* current = current_table(meta);
+  hashmap_insert(current, name, metadata);
+
+  return 0;
+}
+
+static inline int generate_function(FILE* file, ASTNode* node, MetaStack* meta) {
+  assert(node->kind == NK_FUNC_DECL || node->kind == NK_FUNC_DEF);
+
+  int status = 0;
+
+  if (node->kind == NK_FUNC_DECL) {
+    return status; // bare function prototype, nothing to generate
+  }
+
+
+  assert(node->kind == NK_FUNC_DEF);
+
+  ASTNode* fdecl_node = node->children;
+
+  const char* name = fdecl_node->children->data.asIndentifier.name;
+  fprintf(file, "define i64 @%s(", name);
+  ASTNode* arg = fdecl_node->children->next;
+  vecZero(meta);
+  MetaTable* current = current_table(meta);
+  hashmap_init(current, string_hash, string_cmp);
+
+  while (arg) {
+    const char* arg_name = arg->children->data.asIndentifier.name;
+
+    fprintf(file, "i64 %%%s.p", arg_name);
+    if (arg->next) {
+      fputc(',', file);
+    }
+    arg = arg->next;
+  }
+  fputs(") {\n", file);
+
+  if (!strcmp(name, "main")) {
+    fputs("entry:\n", file);
+  }
+
+  arg = fdecl_node->children->next;
+  while (arg) {
+    generate_declaration(file, arg, meta);
+    arg = arg->next;
+  }
+
+  ASTNode* body = node->children->next;
+  status |= generate_statement(file, body, meta, NULL, NULL);
 
   fputs("}\n", file);
 
   return status;
 }
 
-static inline int generate_statement(FILE* file, ASTNode* node, IdentMetaTable* meta, const char* enclosing_loop_start, const char* enclosing_loop_end) {
+static inline int generate_statement(FILE* file, ASTNode* node, MetaStack* meta, const char* enclosing_loop_start, const char* enclosing_loop_end) {
   switch (node->kind) {
     case NK_RETURN:
       return generate_return(file, node, meta);
@@ -78,12 +174,14 @@ static inline int generate_statement(FILE* file, ASTNode* node, IdentMetaTable* 
     case NK_BINARY_OP:
     case NK_UNARY_OP:
     case NK_BOOL_LITERAL:
+    case NK_CALL:
       return generate_expression(file, node, meta, NULL);
 
     case NK_PROGRAM:
     case NK_NIL:
     case NK_ERROR:
-    default:
+    case NK_FUNC_DECL:
+    case NK_FUNC_DEF:
       return -2;
     case NK_IF:
       return generate_if(file, node, meta, enclosing_loop_start, enclosing_loop_end);
@@ -99,7 +197,7 @@ static inline int generate_statement(FILE* file, ASTNode* node, IdentMetaTable* 
   return 0;
 }
 
-static int generate_return(FILE* file, ASTNode* node, IdentMetaTable* meta) {
+static int generate_return(FILE* file, ASTNode* node, MetaStack* meta) {
   const char* result_name = NULL;
 
   int status = generate_expression(file, node->children, meta, &result_name);
@@ -111,7 +209,9 @@ static int generate_return(FILE* file, ASTNode* node, IdentMetaTable* meta) {
   return status;
 }
 
-static int generate_declaration(FILE* file, ASTNode* node, IdentMetaTable* meta) {
+static int generate_declaration(FILE* file, ASTNode* node, MetaStack* meta) {
+  assert(node->kind == NK_DECLARE);
+
   ASTNode* ident = node->children;
   ASTNode* init  = node->children->next;
 
@@ -123,12 +223,19 @@ static int generate_declaration(FILE* file, ASTNode* node, IdentMetaTable* meta)
   IdentifierMeta* metadata = (IdentifierMeta*) smalloc(sizeof(IdentifierMeta));
   *metadata                = (IdentifierMeta) {.uses = 0, .ir_name = ir_name};
 
-  hashmap_insert(meta, idname, metadata);
+  MetaTable* current = current_table(meta);
+  hashmap_insert(current, idname, metadata);
 
   fprintf(file, "%s = alloca i64, align 8\n", ir_name);
 
   const char* init_name = NULL;
-  int status            = generate_expression(file, init, meta, &init_name);
+  int status            = 0;
+  if (node->data.asDeclaration.type == DT_PARAM) {
+    init_name = (char*) smalloc(sizeof(char) * (name_length + 2));
+    sprintf((char*) init_name, "%s.p", ir_name);
+  } else {
+    status |= generate_expression(file, init, meta, &init_name);
+  }
 
   fprintf(file, "store i64 %s, ptr %s, align 8\n", init_name, ir_name); // kinda collides with generating assignment, but will differ for vals, someday
 
@@ -137,7 +244,7 @@ static int generate_declaration(FILE* file, ASTNode* node, IdentMetaTable* meta)
   return status;
 }
 
-static int generate_expression(FILE* file, ASTNode* node, IdentMetaTable* meta, const char** result_name) {
+static int generate_expression(FILE* file, ASTNode* node, MetaStack* meta, const char** result_name) {
   switch (node->kind) {
     case NK_INT_LITERAL:
       return generate_int_literal(node, result_name);
@@ -149,6 +256,8 @@ static int generate_expression(FILE* file, ASTNode* node, IdentMetaTable* meta, 
       return generate_unary(file, node, meta, result_name);
     case NK_BOOL_LITERAL:
       return generate_bool_literal(node, result_name);
+    case NK_CALL:
+      return generate_call(file, node, meta, result_name);
 
     default:
       if (result_name)
@@ -185,12 +294,12 @@ static inline int generate_bool_literal(ASTNode* node, const char** result_name)
   return 0;
 }
 
-static inline int generate_identifier(FILE* file, ASTNode* node, IdentMetaTable* meta, const char** result_name) {
+static inline int generate_identifier(FILE* file, ASTNode* node, MetaStack* meta, const char** result_name) {
   assert(node->kind == NK_IDENTIFIER);
 
   // there could be val fastpath
 
-  IdentifierMeta* metadata = hashmap_get(meta, (const char*) node->data.asIndentifier.name);
+  IdentifierMeta* metadata = get_meta((const char*) node->data.asIndentifier.name, meta);
 
   fprintf(file, "%s.%zu = load i64, ptr %s, align 8\n", metadata->ir_name, ++metadata->uses, metadata->ir_name);
 
@@ -208,7 +317,7 @@ static inline int generate_identifier(FILE* file, ASTNode* node, IdentMetaTable*
   return 0;
 }
 
-static inline int generate_unary(FILE* file, ASTNode* node, IdentMetaTable* meta, const char** result_name) {
+static inline int generate_unary(FILE* file, ASTNode* node, MetaStack* meta, const char** result_name) {
   assert(node->kind == NK_UNARY_OP);
 
   static size_t counter = 0;
@@ -238,7 +347,7 @@ static inline int generate_unary(FILE* file, ASTNode* node, IdentMetaTable* meta
   return status;
 }
 
-static inline int generate_binary(FILE* file, ASTNode* node, IdentMetaTable* meta, const char** result_name) {
+static inline int generate_binary(FILE* file, ASTNode* node, MetaStack* meta, const char** result_name) {
   assert(node->kind == NK_BINARY_OP);
 
   int status            = 0;
@@ -359,7 +468,7 @@ static inline int generate_binary(FILE* file, ASTNode* node, IdentMetaTable* met
   return status;
 }
 
-static inline int generate_assignment(FILE* file, ASTNode* node, IdentMetaTable* meta, const char** result_name) {
+static inline int generate_assignment(FILE* file, ASTNode* node, MetaStack* meta, const char** result_name) {
   assert(node->kind == NK_BINARY_OP && node->data.asBinaryOperator.kind == BOK_ASSIGN);
 
   ASTNode* lhs = node->children;
@@ -367,7 +476,7 @@ static inline int generate_assignment(FILE* file, ASTNode* node, IdentMetaTable*
 
   assert(lhs->kind == NK_IDENTIFIER);
 
-  IdentifierMeta* metadata = hashmap_get(meta, (const char*) lhs->data.asIndentifier.name);
+  IdentifierMeta* metadata = get_meta((const char*) lhs->data.asIndentifier.name, meta);
 
   const char* rhs_name = NULL;
   int status           = generate_expression(file, rhs, meta, &rhs_name);
@@ -382,7 +491,7 @@ static inline int generate_assignment(FILE* file, ASTNode* node, IdentMetaTable*
   return status;
 }
 
-static inline int generate_if(FILE* file, ASTNode* node, IdentMetaTable* meta, const char* enclosing_loop_start, const char* enclosing_loop_end) {
+static inline int generate_if(FILE* file, ASTNode* node, MetaStack* meta, const char* enclosing_loop_start, const char* enclosing_loop_end) {
   assert(node->kind == NK_IF);
 
   static size_t counter = 0;
@@ -391,6 +500,8 @@ static inline int generate_if(FILE* file, ASTNode* node, IdentMetaTable* meta, c
   ASTNode* cond    = node->children;
   ASTNode* iftrue  = cond->next;
   ASTNode* iffalse = iftrue->next;
+
+  bool is_terminal = node->data.asBranchData.is_terminal;
 
   size_t local_counter = counter;
   counter++;
@@ -403,21 +514,24 @@ static inline int generate_if(FILE* file, ASTNode* node, IdentMetaTable* meta, c
   fprintf(file, "\n.iftrue.%zu:\n", local_counter);
 
   status |= generate_statement(file, iftrue, meta, enclosing_loop_start, enclosing_loop_end);
-  fprintf(file, "br label %%.ifend.%zu\n", local_counter);
+  if (!is_terminal)
+    fprintf(file, "br label %%.ifend.%zu\n", local_counter);
 
 
   if (iffalse) {
     fprintf(file, "\n.iffalse.%zu:\n", local_counter);
     status |= generate_statement(file, iffalse, meta, enclosing_loop_start, enclosing_loop_end);
-    fprintf(file, "br label %%.ifend.%zu\n", local_counter);
+    if (!is_terminal)
+      fprintf(file, "br label %%.ifend.%zu\n", local_counter);
   }
 
-  fprintf(file, "\n.ifend.%zu:\n", local_counter);
+  if (!is_terminal)
+    fprintf(file, "\n.ifend.%zu:\n", local_counter);
 
   return status;
 }
 
-static inline int generate_while(FILE* file, ASTNode* node, IdentMetaTable* meta) {
+static inline int generate_while(FILE* file, ASTNode* node, MetaStack* meta) {
   assert(node->kind == NK_WHILE);
 
   static size_t counter = 0;
@@ -454,7 +568,7 @@ static inline int generate_while(FILE* file, ASTNode* node, IdentMetaTable* meta
   return status;
 }
 
-static inline int generate_block(FILE* file, ASTNode* node, IdentMetaTable* meta, const char* enclosing_loop_start, const char* enclosing_loop_end) {
+static inline int generate_block(FILE* file, ASTNode* node, MetaStack* meta, const char* enclosing_loop_start, const char* enclosing_loop_end) {
   assert(node->kind = NK_BLOCK);
 
   int status     = 0;
@@ -470,4 +584,59 @@ static inline int generate_block(FILE* file, ASTNode* node, IdentMetaTable* meta
 static inline int generate_branch(FILE* file, const char* dest) {
   fprintf(file, "br label %%%s\n", dest);
   return 0;
+}
+
+VecDef(const char*) StringVec;
+
+static inline int generate_call(FILE* file, ASTNode* node, MetaStack* meta, const char** result_name) {
+  assert(node->kind == NK_CALL);
+
+  int status = 0;
+
+  const char* fname = node->children->data.asIndentifier.name;
+  ASTNode* param    = node->children->next;
+
+  IdentifierMeta* metadata = get_meta(fname, meta);
+  assert(metadata);
+
+  StringVec args = {};
+  while (param) {
+    const char* res = NULL;
+    status |= generate_expression(file, param, meta, &res);
+    vecPush(&args, res);
+    param = param->next;
+  }
+  fprintf(file, "%%%s.%zu = call i64 %s(", fname, ++metadata->uses, metadata->ir_name);
+  size_t size = vecSize(&args);
+  for (size_t i = 0; i < size; i++) {
+    const char* res = *vecGetPtr(&args, i);
+    fprintf(file, "i64 %s", res);
+    if (i + 1 < size) {
+      fputs(", ", file);
+    }
+  }
+  fputs(")\n", file);
+
+  if (result_name) {
+    char buf[SIZE_T_MAX_DIGITS + 1];
+    snprintf(buf, sizeof(buf) / sizeof(buf[0]), "%ld", metadata->uses);
+
+    size_t len = 1 + strlen(fname) + 1 + strlen(buf) + 1;
+    char* name = (char*) smalloc(len * sizeof(char));
+    snprintf(name, len, "%%%s.%zu", fname, metadata->uses);
+
+    *result_name = name;
+  }
+  return status;
+}
+
+static IdentifierMeta* get_meta(const char* name, MetaStack* meta) {
+  size_t size = vecSize(meta);
+  for (size_t i = 1; i <= size; i++) {
+    MetaTable* current   = vecGetPtr(meta, size - i);
+    IdentifierMeta* meta = hashmap_get(current, name);
+    if (meta)
+      return meta;
+  }
+  return NULL;
 }

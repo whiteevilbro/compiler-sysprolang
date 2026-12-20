@@ -15,6 +15,16 @@ void vec_push(struct Vec* ptr, const size_t sizeof_data, const void* data) {
   ptr->len++;
 }
 
+void vec_zero(struct Vec* ptr, const size_t sizeof_data) {
+  if (ptr->len >= ptr->cap) {
+    ptr->cap++;
+    ptr->cap *= 2;
+    ptr->data = srealloc(ptr->data, ptr->cap * sizeof_data);
+  }
+  memset((char*) ptr->data + ptr->len * sizeof_data, 0, sizeof_data);
+  ptr->len++;
+}
+
 void vec_pop(struct Vec* ptr) {
   ptr->len--;
 }

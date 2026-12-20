@@ -27,7 +27,7 @@
       ]
     },
     "compiler": {
-      "cmd": ["bash", "-c", "{root}/build/splc -i {llvm_out} -f {input} && clang {llvm_out} -o {exe}"]
+      "cmd": ["bash", "-c", "{root}/build/splc -i {llvm_out} -f {input} && clang {llvm_out} libruntime/spl_runtime.c -o {exe}"]
     },
     "run": {
       "cmd": ["{exe}"],

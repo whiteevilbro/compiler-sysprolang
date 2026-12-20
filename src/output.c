@@ -132,6 +132,13 @@ void output_tokens(const char* output_file, TokenList tokens, SizeVec* newlineVe
 }
 
 void output_ast_r(FILE* output, ASTNode* ast, SizeVec* newlineVec) {
+  __label__ next;
+
+  if (ast->kind == NK_DECLARE && ast->data.asDeclaration.type == DT_PARAM) {
+    output_ast_r(output, ast->children, newlineVec);
+    goto next;
+  }
+
   fputc('{', output);
   fprintf(output, "\"kind\":\"%s\",", ast->kind == NK_BINARY_OP && ast->data.asBinaryOperator.kind == BOK_ASSIGN ? "Assign" : ast_string[ast->kind]);
 
@@ -139,6 +146,10 @@ void output_ast_r(FILE* output, ASTNode* ast, SizeVec* newlineVec) {
   unsigned int line   = idx + 1;
   unsigned int column = ast->offset - *vecGetPtr(newlineVec, idx) + 1;
   fprintf(output, "\"line\":%u,\"column\":%u,", line, column);
+
+  if (ast->kind == NK_IDENTIFIER) {
+    fprintf(output, "\"id\":\"%s\",", ast->data.asIndentifier.name);
+  }
 
   fputs("\"elems\":[", output);
   if (ast->children) {
@@ -151,6 +162,7 @@ void output_ast_r(FILE* output, ASTNode* ast, SizeVec* newlineVec) {
     }
   }
   fputs("]}", output);
+next:
   if (ast->next) {
     fputc(',', output);
     output_ast_r(output, ast->next, newlineVec);

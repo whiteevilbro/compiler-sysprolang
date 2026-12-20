@@ -48,13 +48,14 @@ typedef struct {
   enum DeclarationType : unsigned char {
     DT_VAL,
     DT_VAR,
+    DT_PARAM,
   } type;
 } DeclarationData;
 
 typedef struct {
   //? could I use some kind of unique id here for better memory usage
   //? ofc, it shoud be generated in lexer, but question still stands
-  char* name;
+  const char* name;
 } IdentifierData;
 
 typedef struct {
@@ -68,6 +69,10 @@ typedef struct {
 typedef struct {
   bool is_extern;
 } FunctionDeclData;
+
+typedef struct {
+  bool is_terminal;
+} BranchData;
 
 typedef struct ASTNode {
   enum NodeKind : unsigned char {
@@ -110,6 +115,7 @@ typedef struct ASTNode {
     ErrorData asError;
     ProgramData asProgram;
     FunctionDeclData asFunctionDecl;
+    BranchData asBranchData;
   } data;
 
 } ASTNode;
