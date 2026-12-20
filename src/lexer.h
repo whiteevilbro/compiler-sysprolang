@@ -26,6 +26,7 @@ typedef struct {
     TK_CONTINUE,
     TK_EXTERN,
     TK_DEF,
+    TK_CAST,
 
     TK_RIGHT_PARENTHESIS,
     TK_LEFT_PARENTHESIS,
@@ -49,11 +50,21 @@ typedef struct {
     TK_OP_NOT,
 
     TK_INT_LITERAL,
+    TK_STR_LITERAL,
     TK_TRUE,
     TK_FALSE,
 
     TK_BLOCK_START,
     TK_BLOCK_END,
+
+    TK_COLON,
+    TK_INT8,
+    TK_INT16,
+    TK_INT32,
+    TK_INT64,
+    TK_BOOL,
+    TK_STRING,
+    TK_VOID,
   } kind;
 
   // By Odin's beard, WHY would every token want to know its line and column;

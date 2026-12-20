@@ -54,8 +54,11 @@ usage:
   Parser parser;
   init_parser(&parser, &lexer);
 
-  parser_status = parse(&parser, input_file);
-  lexer_status  = lexer.current_status;
+  // parser_status = parse(&parser, input_file);
+  Token token;
+  while (get_token(&lexer, &token), token.kind != TK_EOF)
+    ;
+  lexer_status = lexer.current_status;
 
   if (lexer_file) {
     output_tokens(lexer_file, lexer.tokens, &newlines);

@@ -7,6 +7,7 @@
 #include <ctype.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -25,6 +26,7 @@ static inline int skip_insignificant(Lexer*, size_t*);
 static inline int makeOperatorToken(Lexer*);
 static inline int makeNubmerToken(Lexer*);
 static inline int makeIdentifierToken(Lexer*);
+static inline int makeStringToken(Lexer*);
 
 VecDef(char) String;
 
@@ -46,6 +48,14 @@ static struct {
     KEYWORD("extern", TK_EXTERN),
     KEYWORD("return", TK_RETURN),
     KEYWORD("continue", TK_CONTINUE),
+    KEYWORD("Int8", TK_INT8),
+    KEYWORD("Int16", TK_INT16),
+    KEYWORD("Int32", TK_INT32),
+    KEYWORD("Int64", TK_INT64),
+    KEYWORD("Bool", TK_BOOL),
+    KEYWORD("String", TK_STRING),
+    KEYWORD("Void", TK_VOID),
+    KEYWORD("cast", TK_CAST),
 };
 
 void init_lexer(Lexer* lexer, const char* source, Logger* logger, bool save_tokens, const char* source_name) {
@@ -150,6 +160,14 @@ static inline int read_token(Lexer* lexer) {
       token->kind = TK_EOS;
       advance(src);
       break;
+
+    case ':':
+      token->kind = TK_COLON;
+      advance(src);
+      break;
+
+    case '"':
+      return makeStringToken(lexer);
 
     default:
       if (isdigit(c)) {
@@ -405,4 +423,77 @@ static inline int makeIdentifierToken(Lexer* lexer) {
     token->data.str = str;
   token->kind = kind;
   return 0;
+}
+
+static inline int makeStringToken(Lexer* lexer) {
+  const char* src = current_source(lexer);
+  Token* token    = &lexer->current_token;
+
+  int status = 0;
+
+  assert(*src == '"');
+  advance(src);
+
+  String literal = {};
+  while (*src != '"' && *src) {
+    if (*src != '\\') {
+      vecPush(&literal, *src);
+      advance(src);
+      continue;
+    }
+
+    advance(src);
+    int ch = -1;
+    switch (*src) {
+      case 'n':
+        ch = '\n';
+        break;
+      case 't':
+        ch = '\t';
+        break;
+      case '\\':
+        ch = '\\';
+        break;
+      case '"':
+        ch = '\\';
+        break;
+      default:
+        status |= 4;
+        //todo log unrecognised escape sequence
+        break;
+    }
+    if (ch != -1) {
+      char chr = (char) ch;
+      vecPush(&literal, chr);
+    }
+    advance(src);
+  }
+  if (!*src) {
+    status |= 1;
+    token->kind = TK_ERROR;
+    //todo log unterminated string literal
+    vecFree(&literal);
+
+    lexer->offset += src - current_source(lexer);
+    lexer->source = src;
+
+    return status;
+  }
+
+  char ch = '\0';
+  vecPush(&literal, ch);
+  char* buf = (char*) smalloc(sizeof(char) * (vecSize(&literal)));
+  sprintf(buf, "%s", vecGetPtr(&literal, 0));
+
+  token->kind     = TK_STR_LITERAL;
+  token->data.str = buf;
+
+  vecFree(&literal);
+
+  advance(src);
+
+  lexer->offset += src - current_source(lexer);
+  lexer->source = src;
+
+  return status;
 }

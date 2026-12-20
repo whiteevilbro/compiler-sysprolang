@@ -29,6 +29,6 @@ clean:
 	rm -rf test/build/*
 
 test: build
-	python3 test/run_tests.py --grammar 3 
+	python3 test/run_tests.py --grammar 4 --stage lexer
 
 .PHONY: all build run clean test

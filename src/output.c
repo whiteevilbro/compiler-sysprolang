@@ -25,6 +25,7 @@ static const char* token_string[] = {
     [TK_CONTINUE]   = "CONTINUE",
     [TK_EXTERN]     = "EXTERN",
     [TK_DEF]        = "DEF",
+    [TK_CAST]       = "CAST",
 
     [TK_RIGHT_PARENTHESIS] = "RPAREN",
     [TK_LEFT_PARENTHESIS]  = "LPAREN",
@@ -48,11 +49,21 @@ static const char* token_string[] = {
     [TK_OP_NOT] = "NOT",
 
     [TK_INT_LITERAL] = "INT",
+    [TK_STR_LITERAL] = "STR",
     [TK_TRUE]        = "TRUE",
     [TK_FALSE]       = "FALSE",
 
     [TK_BLOCK_START] = "LBRACE",
     [TK_BLOCK_END]   = "RBRACE",
+
+    [TK_COLON]  = "COLON",
+    [TK_INT8]   = "INT8",
+    [TK_INT16]  = "INT16",
+    [TK_INT32]  = "INT32",
+    [TK_INT64]  = "INT64",
+    [TK_BOOL]   = "BOOL",
+    [TK_STRING] = "STRING",
+    [TK_VOID]   = "VOID",
 };
 
 static const char* ast_string[] = {

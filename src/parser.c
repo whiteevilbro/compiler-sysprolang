@@ -580,6 +580,17 @@ static int parse_statement(Parser* parser, ASTNode** node, bool is_loop) {
     case TK_COMMA:
     case TK_EXTERN:
     case TK_DEF:
+
+    case TK_CAST:
+    case TK_STR_LITERAL:
+    case TK_COLON:
+    case TK_INT8:
+    case TK_INT16:
+    case TK_INT32:
+    case TK_INT64:
+    case TK_BOOL:
+    case TK_STRING:
+    case TK_VOID:
       status |= 1;
       advance_token(lexer);
       *node = make_error_node(&token);
