@@ -283,7 +283,7 @@ static inline int generate_int_literal(ASTNode* node, const char** result_name) 
 }
 
 static inline int generate_bool_literal(ASTNode* node, const char** result_name) {
-  assert(node->kind = NK_BOOL_LITERAL);
+  assert(node->kind == NK_BOOL_LITERAL);
 
   if (result_name) {
     char* val    = (char*) smalloc(2 * sizeof(char));
@@ -569,7 +569,7 @@ static inline int generate_while(FILE* file, ASTNode* node, MetaStack* meta) {
 }
 
 static inline int generate_block(FILE* file, ASTNode* node, MetaStack* meta, const char* enclosing_loop_start, const char* enclosing_loop_end) {
-  assert(node->kind = NK_BLOCK);
+  assert(node->kind == NK_BLOCK);
 
   int status     = 0;
   ASTNode** next = &node->children;
