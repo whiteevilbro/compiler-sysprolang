@@ -111,7 +111,7 @@ int check_fdecl(Checker* checker, ASTNode* node) {
       }
       prev_decl = prev_decl->children;
     }
-    assert(decl->kind = NK_FUNC_DECL);
+    assert(decl->kind == NK_FUNC_DECL);
 
     ASTNode* pr_last = prev_decl->children;
     ASTNode* c_last  = decl->children;
@@ -215,7 +215,7 @@ int check_statement(Checker* checker, ASTNode* node) {
 }
 
 static inline int check_return(Checker* checker, ASTNode* node) {
-  assert(node->kind = NK_RETURN);
+  assert(node->kind == NK_RETURN);
   int status = 0;
 
   if (node->children)
@@ -313,7 +313,7 @@ static inline int check_while(Checker* checker, ASTNode* node) {
   status |= check_statement(checker, body);
   checker->in_loop = prev_loop;
 
-  checker->is_terminated |= prev_ter;
+  checker->is_terminated              = prev_ter;
   node->data.asBranchData.is_terminal = checker->is_terminated;
 
   return status;
@@ -379,7 +379,7 @@ static inline int check_call(Checker* checker, ASTNode* node) {
   ASTNode* arg = name_node->next;
 
   while (param && arg) {
-    status = check_expr(checker, arg);
+    status |= check_expr(checker, arg);
 
     status |= !same_type(param->children->type, arg->type);
     if (!status && arg->type.tag == ANYINT_T) {

@@ -328,7 +328,7 @@ static inline int generate_int_literal(ASTNode* node, const char** result_name) 
 }
 
 static inline int generate_bool_literal(ASTNode* node, const char** result_name) {
-  assert(node->kind = NK_BOOL_LITERAL);
+  assert(node->kind == NK_BOOL_LITERAL);
 
   if (result_name) {
     char* val    = (char*) smalloc(2 * sizeof(char));
@@ -406,9 +406,10 @@ static inline int generate_binary(FILE* file, ASTNode* node, MetaStack* meta, co
   if (node->data.asBinaryOperator.kind == BOK_ASSIGN)
     return generate_assignment(file, node, meta, result_name);
 
-  const char* cmd = NULL;
-  // bool ext_needed = false;
-  char sc_value   = '\0';
+  const char* cmd    = NULL;
+  bool ext_needed    = false;
+  char sc_value      = '\0';
+  const char* sc_cmd = NULL;
   switch (node->data.asBinaryOperator.kind) {
     case BOK_ADD:
       cmd = "add";
@@ -425,10 +426,12 @@ static inline int generate_binary(FILE* file, ASTNode* node, MetaStack* meta, co
     case BOK_AND:
       cmd      = "and";
       sc_value = '0';
+      sc_cmd   = "eq";
       break;
     case BOK_OR:
       cmd      = "or";
       sc_value = '1';
+      sc_cmd   = "ne";
       break;
     case BOK_EQ:
       cmd = "icmp eq";
@@ -472,7 +475,11 @@ static inline int generate_binary(FILE* file, ASTNode* node, MetaStack* meta, co
   if (sc_value) {
     fprintf(file, "br label %%.scstart.%zu\n", local_counter);
     fprintf(file, "\n.scstart.%zu:\n", local_counter);
+<<<<<<< HEAD
     fprintf(file, "%%.sctmp.%zu = icmp eq i1 %c, %s\n", local_counter, sc_value, lhs_name);
+=======
+    fprintf(file, "%%.sctmp.%zu = icmp %s i64 0, %s\n", local_counter, sc_cmd, lhs_name);
+>>>>>>> grammar3
     fprintf(file, "br i1 %%.sctmp.%zu, label %%.scskip.%zu, label %%.sccont.%zu\n", local_counter, local_counter, local_counter);
     fprintf(file, "\n.sccont.%zu:\n", local_counter);
   }
@@ -619,7 +626,7 @@ static inline int generate_while(FILE* file, ASTNode* node, MetaStack* meta) {
 }
 
 static inline int generate_block(FILE* file, ASTNode* node, MetaStack* meta, const char* enclosing_loop_start, const char* enclosing_loop_end) {
-  assert(node->kind = NK_BLOCK);
+  assert(node->kind == NK_BLOCK);
 
   int status     = 0;
   ASTNode** next = &node->children;
