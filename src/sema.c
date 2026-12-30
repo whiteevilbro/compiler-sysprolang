@@ -255,7 +255,7 @@ static inline int check_if(Checker* checker, ASTNode* node) {
   ASTNode* false_branch = true_branch->next;
   if (false_branch) {
     checker->is_terminated = false;
-    status |= check_statement(checker, true_branch);
+    status |= check_statement(checker, false_branch);
 
     bool false_term        = checker->is_terminated;
     checker->is_terminated = prev_ter || (true_term && false_term);
