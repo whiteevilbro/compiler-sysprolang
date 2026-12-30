@@ -41,14 +41,27 @@
           "elems": [
           {
             "line": 2,
-            "column": 28,
+            "column": 24,
             "kind": "Error",
             "elems": []
           }
           ]
         }
         ]
-      }
+        },
+        {
+          "column": 5,
+          "elems": [
+            {
+              "column": 12,
+              "elems": [],
+              "kind": "Ident",
+              "line": 3
+            }
+          ],
+          "kind": "Return",
+          "line": 3
+        }
       ]
     }
     ]
