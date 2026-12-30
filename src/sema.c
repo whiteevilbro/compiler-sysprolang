@@ -280,7 +280,7 @@ static inline int check_while(Checker* checker, ASTNode* node) {
   status |= check_statement(checker, body);
   checker->in_loop = prev_loop;
 
-  checker->is_terminated |= prev_ter;
+  checker->is_terminated              = prev_ter;
   node->data.asBranchData.is_terminal = checker->is_terminated;
 
   return status;
