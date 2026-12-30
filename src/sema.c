@@ -343,9 +343,9 @@ static inline int check_call(Checker* checker, ASTNode* node) {
   ASTNode* arg = name_node->next;
 
   while (param && arg) {
-    status = check_expr(checker, arg);
-    param  = param->next;
-    arg    = arg->next;
+    status |= check_expr(checker, arg);
+    param = param->next;
+    arg   = arg->next;
   }
   if (param) {
     //todo log too few arguments
