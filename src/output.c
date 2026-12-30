@@ -76,16 +76,18 @@ static const char* ast_string[] = {
     [NK_BINARY_OP]   = "BinOp",
     [NK_UNARY_OP]    = "Unary",
 
-    [NK_IF]           = "If",
-    [NK_WHILE]        = "While",
-    [NK_BREAK]        = "Break",
-    [NK_CONTINUE]     = "Continue",
-    [NK_BLOCK]        = "Block",
-    [NK_BOOL_LITERAL] = "BoolLiteral",
+    [NK_IF]             = "If",
+    [NK_WHILE]          = "While",
+    [NK_BREAK]          = "Break",
+    [NK_CONTINUE]       = "Continue",
+    [NK_BLOCK]          = "Block",
+    [NK_BOOL_LITERAL]   = "BoolLiteral",
+    [NK_STRING_LITERAL] = "StringLiteral",
 
     [NK_FUNC_DECL] = "ExternDecl",
     [NK_FUNC_DEF]  = "FuncDecl",
     [NK_CALL]      = "Call",
+    [NK_CAST]      = "Cast",
 };
 
 size_t* binsearch(size_t* l, size_t* r, size_t v) {
@@ -143,16 +145,15 @@ void output_tokens(const char* output_file, TokenList tokens, SizeVec* newlineVe
 }
 
 void output_ast_r(FILE* output, ASTNode* ast, SizeVec* newlineVec) {
-  __label__ next;
+  fputc('{', output);
 
   if (ast->kind == NK_DECLARE && ast->data.asDeclaration.type == DT_PARAM) {
-    output_ast_r(output, ast->children, newlineVec);
-    goto next;
+    // output_ast_r(output, ast->children, newlineVec);
+    fprintf(output, "\"kind\": \"Param\",");
+    // goto next;
+  } else {
+    fprintf(output, "\"kind\":\"%s\",", ast->kind == NK_BINARY_OP && ast->data.asBinaryOperator.kind == BOK_ASSIGN ? "Assign" : ast_string[ast->kind]);
   }
-
-  fputc('{', output);
-  fprintf(output, "\"kind\":\"%s\",", ast->kind == NK_BINARY_OP && ast->data.asBinaryOperator.kind == BOK_ASSIGN ? "Assign" : ast_string[ast->kind]);
-
   size_t idx          = binary_search(newlineVec, ast->offset);
   unsigned int line   = idx + 1;
   unsigned int column = ast->offset - *vecGetPtr(newlineVec, idx) + 1;
@@ -173,7 +174,7 @@ void output_ast_r(FILE* output, ASTNode* ast, SizeVec* newlineVec) {
     }
   }
   fputs("]}", output);
-next:
+
   if (ast->next) {
     fputc(',', output);
     output_ast_r(output, ast->next, newlineVec);

@@ -17,11 +17,31 @@
 
 typedef struct {
   const char* ir_name;
+  const char* ir_type;
+  ASTNode* decl;
   size_t uses;
 } IdentifierMeta;
 
+const char* ir_types[] = {
+    [BOOL_T]   = "i1",
+    [INT8_T]   = "i8",
+    [INT16_T]  = "i16",
+    [INT32_T]  = "i32",
+    [INT64_T]  = "i64",
+    [STRING_T] = "ptr", //?
+    [VOID_T]   = "void",
+    [ANYINT_T] = "i64",
+    [ERROR_T]  = "error",
+    [NIL_T]    = "nil",
+};
+
 HashmapDef(char, IdentifierMeta) MetaTable;
 VecDef(MetaTable) MetaStack;
+
+VecDef(const char*) StringVec;
+VecDef(Type) TypeVec;
+
+StringVec strings = {};
 
 #define current_table(stack) (vecGetPtr((stack), vecSize((stack)) - 1))
 
@@ -43,6 +63,9 @@ static inline int generate_branch(FILE*, const char*);
 static inline int generate_bool_literal(ASTNode*, const char**);
 static inline int generate_block(FILE*, ASTNode*, MetaStack*, const char*, const char*);
 static inline int generate_call(FILE*, ASTNode*, MetaStack*, const char**);
+static inline int generate_string_literal(FILE*, ASTNode*, const char**);
+static inline int generate_cast(FILE*, ASTNode*, MetaStack*, const char**);
+
 
 static IdentifierMeta* get_meta(const char*, MetaStack*);
 
@@ -61,6 +84,8 @@ int generate_llvm_ir(FILE* file, ASTNode* ast) {
           "source_filename = \"%s\"\n"
           "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n"
           "target triple = \"x86_64-unknown-linux-gnu\"\n"
+          "\n"
+          "declare i32 @strcmp(ptr, ptr)\n" // im too lazy for proper way rn
           "\n",
           ast->data.asProgram.filename);
 
@@ -77,6 +102,13 @@ int generate_llvm_ir(FILE* file, ASTNode* ast) {
     next = &((*next)->next);
   }
 
+  size_t size = vecSize(&strings);
+  for (size_t i = 0; i < size; i++) {
+    const char* s = *vecGetPtr(&strings, i);
+    fputs(s, file);
+    free((void*) s);
+  }
+
   return status;
 }
 
@@ -90,10 +122,10 @@ static inline int generate_function_declaration(FILE* file, ASTNode* node, MetaS
 
   const char* name = node->children->data.asIndentifier.name;
   if (node->data.asFunctionDecl.is_extern) {
-    fprintf(file, "declare i64 @%s(", name);
+    fprintf(file, "declare %s @%s(", ir_types[node->type.tag], name);
     ASTNode* arg = node->children->next;
     while (arg) {
-      fprintf(file, "i64");
+      fprintf(file, "%s", ir_types[arg->children->type.tag]);
       if (arg->next) {
         fputc(',', file);
       }
@@ -105,7 +137,7 @@ static inline int generate_function_declaration(FILE* file, ASTNode* node, MetaS
   char* ir_name = smalloc(sizeof(char) * (strlen(name) + 2));
   sprintf(ir_name, "@%s", name);
   IdentifierMeta* metadata = (IdentifierMeta*) smalloc(sizeof(IdentifierMeta));
-  *metadata                = (IdentifierMeta) {.uses = 0, .ir_name = ir_name};
+  *metadata                = (IdentifierMeta) {.uses = 0, .ir_name = ir_name, .ir_type = ir_types[node->type.tag], .decl = node};
 
   MetaTable* current = current_table(meta);
   hashmap_insert(current, name, metadata);
@@ -128,7 +160,7 @@ static inline int generate_function(FILE* file, ASTNode* node, MetaStack* meta) 
   ASTNode* fdecl_node = node->children;
 
   const char* name = fdecl_node->children->data.asIndentifier.name;
-  fprintf(file, "define i64 @%s(", name);
+  fprintf(file, "define %s @%s(", ir_types[fdecl_node->type.tag], name);
   ASTNode* arg = fdecl_node->children->next;
   vecZero(meta);
   MetaTable* current = current_table(meta);
@@ -137,7 +169,7 @@ static inline int generate_function(FILE* file, ASTNode* node, MetaStack* meta) 
   while (arg) {
     const char* arg_name = arg->children->data.asIndentifier.name;
 
-    fprintf(file, "i64 %%%s.p", arg_name);
+    fprintf(file, "%s %%%s.p", ir_types[arg->children->type.tag], arg_name);
     if (arg->next) {
       fputc(',', file);
     }
@@ -158,6 +190,10 @@ static inline int generate_function(FILE* file, ASTNode* node, MetaStack* meta) 
   ASTNode* body = node->children->next;
   status |= generate_statement(file, body, meta, NULL, NULL);
 
+  if (node->data.asFunctionDef.imp_ret) {
+    fputs("ret void\n", file);
+  }
+
   fputs("}\n", file);
 
   return status;
@@ -175,6 +211,8 @@ static inline int generate_statement(FILE* file, ASTNode* node, MetaStack* meta,
     case NK_UNARY_OP:
     case NK_BOOL_LITERAL:
     case NK_CALL:
+    case NK_STRING_LITERAL:
+    case NK_CAST:
       return generate_expression(file, node, meta, NULL);
 
     case NK_PROGRAM:
@@ -199,12 +237,15 @@ static inline int generate_statement(FILE* file, ASTNode* node, MetaStack* meta,
 
 static int generate_return(FILE* file, ASTNode* node, MetaStack* meta) {
   const char* result_name = NULL;
+  int status              = 0;
 
-  int status = generate_expression(file, node->children, meta, &result_name);
-
-  fprintf(file, "ret i64 %s\n", result_name);
-
-  free((void*) result_name);
+  if (node->children) {
+    status |= generate_expression(file, node->children, meta, &result_name);
+    fprintf(file, "ret %s %s\n", ir_types[node->children->type.tag], result_name);
+    free((void*) result_name);
+  } else {
+    fputs("ret void\n", file);
+  }
 
   return status;
 }
@@ -221,12 +262,12 @@ static int generate_declaration(FILE* file, ASTNode* node, MetaStack* meta) {
   snprintf(ir_name, name_length, "%%%s", idname); // just a precaution
 
   IdentifierMeta* metadata = (IdentifierMeta*) smalloc(sizeof(IdentifierMeta));
-  *metadata                = (IdentifierMeta) {.uses = 0, .ir_name = ir_name};
+  *metadata                = (IdentifierMeta) {.uses = 0, .ir_name = ir_name, .ir_type = ir_types[ident->type.tag], .decl = node};
 
   MetaTable* current = current_table(meta);
   hashmap_insert(current, idname, metadata);
 
-  fprintf(file, "%s = alloca i64, align 8\n", ir_name);
+  fprintf(file, "%s = alloca %s, align 8\n", ir_name, metadata->ir_type);
 
   const char* init_name = NULL;
   int status            = 0;
@@ -237,7 +278,7 @@ static int generate_declaration(FILE* file, ASTNode* node, MetaStack* meta) {
     status |= generate_expression(file, init, meta, &init_name);
   }
 
-  fprintf(file, "store i64 %s, ptr %s, align 8\n", init_name, ir_name); // kinda collides with generating assignment, but will differ for vals, someday
+  fprintf(file, "store %s %s, ptr %s, align 8\n", metadata->ir_type, init_name, ir_name); // kinda collides with generating assignment, but will differ for vals, someday
 
   free((void*) init_name);
 
@@ -258,6 +299,10 @@ static int generate_expression(FILE* file, ASTNode* node, MetaStack* meta, const
       return generate_bool_literal(node, result_name);
     case NK_CALL:
       return generate_call(file, node, meta, result_name);
+    case NK_CAST:
+      return generate_cast(file, node, meta, result_name);
+    case NK_STRING_LITERAL:
+      return generate_string_literal(file, node, result_name);
 
     default:
       if (result_name)
@@ -301,7 +346,7 @@ static inline int generate_identifier(FILE* file, ASTNode* node, MetaStack* meta
 
   IdentifierMeta* metadata = get_meta((const char*) node->data.asIndentifier.name, meta);
 
-  fprintf(file, "%s.%zu = load i64, ptr %s, align 8\n", metadata->ir_name, ++metadata->uses, metadata->ir_name);
+  fprintf(file, "%s.%zu = load %s, ptr %s, align 8\n", metadata->ir_name, ++metadata->uses, metadata->ir_type, metadata->ir_name);
 
   if (result_name) {
     char buf[SIZE_T_MAX_DIGITS + 1];
@@ -324,11 +369,12 @@ static inline int generate_unary(FILE* file, ASTNode* node, MetaStack* meta, con
 
   const char* result = NULL;
   int status         = generate_expression(file, node->children, meta, &result);
+  Type type          = node->children->type;
 
   if (node->data.asUnaryOperator.kind == UOK_NEG)
-    fprintf(file, "%%.utmp.%zu = sub i64 0, %s\n", counter, result);
+    fprintf(file, "%%.utmp.%zu = sub %s 0, %s\n", counter, ir_types[type.tag], result);
   else
-    fprintf(file, "%%.utmp.%zu = xor i64 1, %s\n", counter, result);
+    fprintf(file, "%%.utmp.%zu = xor %s 1, %s\n", counter, ir_types[type.tag], result);
 
   free((void*) result);
 
@@ -361,7 +407,7 @@ static inline int generate_binary(FILE* file, ASTNode* node, MetaStack* meta, co
     return generate_assignment(file, node, meta, result_name);
 
   const char* cmd = NULL;
-  bool ext_needed = false;
+  // bool ext_needed = false;
   char sc_value   = '\0';
   switch (node->data.asBinaryOperator.kind) {
     case BOK_ADD:
@@ -385,28 +431,28 @@ static inline int generate_binary(FILE* file, ASTNode* node, MetaStack* meta, co
       sc_value = '1';
       break;
     case BOK_EQ:
-      cmd        = "icmp eq";
-      ext_needed = true;
+      cmd = "icmp eq";
+      // ext_needed = true;
       break;
     case BOK_NE:
-      cmd        = "icmp ne";
-      ext_needed = true;
+      cmd = "icmp ne";
+      // ext_needed = true;
       break;
     case BOK_LT:
-      cmd        = "icmp slt";
-      ext_needed = true;
+      cmd = "icmp slt";
+      // ext_needed = true;
       break;
     case BOK_GT:
-      cmd        = "icmp sgt";
-      ext_needed = true;
+      cmd = "icmp sgt";
+      // ext_needed = true;
       break;
     case BOK_LE:
-      cmd        = "icmp sle";
-      ext_needed = true;
+      cmd = "icmp sle";
+      // ext_needed = true;
       break;
     case BOK_GE:
-      cmd        = "icmp sge";
-      ext_needed = true;
+      cmd = "icmp sge";
+      // ext_needed = true;
       break;
 
     default:
@@ -426,19 +472,23 @@ static inline int generate_binary(FILE* file, ASTNode* node, MetaStack* meta, co
   if (sc_value) {
     fprintf(file, "br label %%.scstart.%zu\n", local_counter);
     fprintf(file, "\n.scstart.%zu:\n", local_counter);
-    fprintf(file, "%%.sctmp.%zu = icmp eq i64 %c, %s\n", local_counter, sc_value, lhs_name);
+    fprintf(file, "%%.sctmp.%zu = icmp eq i1 %c, %s\n", local_counter, sc_value, lhs_name);
     fprintf(file, "br i1 %%.sctmp.%zu, label %%.scskip.%zu, label %%.sccont.%zu\n", local_counter, local_counter, local_counter);
     fprintf(file, "\n.sccont.%zu:\n", local_counter);
   }
 
   status |= generate_expression(file, rhs, meta, &rhs_name);
 
-  fprintf(file, "%%.tmp.%zu = %s i64 %s, %s\n", local_counter, cmd, lhs_name, rhs_name);
-  if (ext_needed) {
-    prev          = local_counter;
-    local_counter = counter++;
-    fprintf(file, "%%.tmp.%zu = zext i1 %%.tmp.%zu to i64\n", local_counter, prev);
-  }
+  if (node->data.asBinaryOperator.kind == BOK_EQ && node->children->type.tag == STRING_T) {
+    fprintf(file, "%%.strcmptmp.%zu = call i32 @strcmp(ptr %s, ptr %s)\n", local_counter, lhs_name, rhs_name);
+    fprintf(file, "%%.tmp.%zu = icmp eq i32 %%.strcmptmp.%zu, 0", local_counter, local_counter);
+  } else
+    fprintf(file, "%%.tmp.%zu = %s %s %s, %s\n", local_counter, cmd, ir_types[lhs->type.tag], lhs_name, rhs_name);
+  // if (ext_needed) {
+  //   prev          = local_counter;
+  //   local_counter = counter++;
+  //   fprintf(file, "%%.tmp.%zu = zext i1 %%.tmp.%zu to i64\n", local_counter, prev);
+  // }
 
   if (sc_value) {
     fprintf(file, "br label %%.scskip.%zu\n", scc);
@@ -446,7 +496,7 @@ static inline int generate_binary(FILE* file, ASTNode* node, MetaStack* meta, co
 
     prev          = local_counter;
     local_counter = counter++;
-    fprintf(file, "%%.tmp.%zu = phi i64 [%c, %%.scstart.%zu], [%%.tmp.%zu, %%.sccont.%zu]\n", local_counter, sc_value, scc, prev, scc);
+    fprintf(file, "%%.tmp.%zu = phi i1 [%c, %%.scstart.%zu], [%%.tmp.%zu, %%.sccont.%zu]\n", local_counter, sc_value, scc, prev, scc);
   }
 
   free((void*) lhs_name);
@@ -481,7 +531,7 @@ static inline int generate_assignment(FILE* file, ASTNode* node, MetaStack* meta
   const char* rhs_name = NULL;
   int status           = generate_expression(file, rhs, meta, &rhs_name);
 
-  fprintf(file, "store i64 %s, ptr %s, align 8\n", rhs_name, metadata->ir_name);
+  fprintf(file, "store %s %s, ptr %s, align 8\n", metadata->ir_type, rhs_name, metadata->ir_name);
 
   if (result_name)
     *result_name = rhs_name;
@@ -509,7 +559,7 @@ static inline int generate_if(FILE* file, ASTNode* node, MetaStack* meta, const 
   const char* cond_name = NULL;
   status |= generate_expression(file, cond, meta, &cond_name);
 
-  fprintf(file, "%%.iftmp.%zu = icmp ne i64 0, %s\n", local_counter, cond_name);
+  fprintf(file, "%%.iftmp.%zu = icmp ne %s 0, %s\n", local_counter, ir_types[cond->type.tag], cond_name);
   fprintf(file, "br i1 %%.iftmp.%zu, label %%.iftrue.%zu, label %%.if%s.%zu\n", local_counter, local_counter, iffalse ? "false" : "end", local_counter);
   fprintf(file, "\n.iftrue.%zu:\n", local_counter);
 
@@ -586,8 +636,6 @@ static inline int generate_branch(FILE* file, const char* dest) {
   return 0;
 }
 
-VecDef(const char*) StringVec;
-
 static inline int generate_call(FILE* file, ASTNode* node, MetaStack* meta, const char** result_name) {
   assert(node->kind == NK_CALL);
 
@@ -600,24 +648,31 @@ static inline int generate_call(FILE* file, ASTNode* node, MetaStack* meta, cons
   assert(metadata);
 
   StringVec args = {};
+  TypeVec argtp  = {};
   while (param) {
     const char* res = NULL;
     status |= generate_expression(file, param, meta, &res);
     vecPush(&args, res);
+    vecPush(&argtp, param->type);
     param = param->next;
   }
-  fprintf(file, "%%%s.%zu = call i64 %s(", fname, ++metadata->uses, metadata->ir_name);
+
+  if (metadata->decl->type.tag != VOID_T)
+    fprintf(file, "%%%s.%zu = ", fname, ++metadata->uses);
+  fprintf(file, "call %s %s(", metadata->ir_type, metadata->ir_name);
+
   size_t size = vecSize(&args);
   for (size_t i = 0; i < size; i++) {
     const char* res = *vecGetPtr(&args, i);
-    fprintf(file, "i64 %s", res);
+    Type* tp        = vecGetPtr(&argtp, i);
+    fprintf(file, "%s %s", ir_types[tp->tag], res);
     if (i + 1 < size) {
       fputs(", ", file);
     }
   }
   fputs(")\n", file);
 
-  if (result_name) {
+  if (result_name && metadata->decl->type.tag != VOID_T) {
     char buf[SIZE_T_MAX_DIGITS + 1];
     snprintf(buf, sizeof(buf) / sizeof(buf[0]), "%ld", metadata->uses);
 
@@ -626,7 +681,103 @@ static inline int generate_call(FILE* file, ASTNode* node, MetaStack* meta, cons
     snprintf(name, len, "%%%s.%zu", fname, metadata->uses);
 
     *result_name = name;
+  } else if (result_name) {
+    *result_name = NULL;
   }
+  return status;
+}
+
+static inline int generate_string_literal(FILE* file, ASTNode* node, const char** result_name) {
+  assert(node->kind == NK_STRING_LITERAL);
+
+  int status            = 0;
+  static size_t counter = 0;
+  size_t local_counter  = counter; // kinda unnecessary
+  counter++;
+
+  const char* str   = node->data.asStringLiteralData.str;
+  unsigned long len = strlen(str) + 1;
+  const char* s     = (const char*) smalloc(sizeof(char) * (1 + 3 + 1 + SIZE_T_MAX_DIGITS + 3 + 8 + 2 + SIZE_T_MAX_DIGITS + 3 + 2 + 1 + 1 + 2 + len + 3 + 1 + 10));
+  vecPush(&strings, s);
+  sprintf((char*) s, "@str.%zu = constant [%lu x i8] c\"%s\\00\"\n", local_counter, len, str);
+  fprintf(file, "%%strp.%zu = getelementptr inbounds [%lu x i8], ptr @str.%zu, i32 0, i32 0\n", local_counter, len, local_counter);
+
+  if (result_name) {
+    char buf[SIZE_T_MAX_DIGITS + 1];
+    snprintf(buf, sizeof(buf) / sizeof(buf[0]), "%zu", local_counter);
+
+    size_t leng = 1 + 4 + 1 + strlen(buf) + 1;
+    char* name  = (char*) smalloc(leng * sizeof(char));
+    snprintf(name, leng, "%%strp.%zu", local_counter);
+
+    *result_name = name;
+  }
+
+  return status;
+}
+
+static unsigned char bit(enum TypeKind tk) {
+  switch (tk) {
+    case NIL_T:
+    case NONTYPED_T:
+    case ERROR_T:
+    case STRING_T:
+    case VOID_T:
+    case ANYINT_T:
+      return 0;
+    case INT8_T:
+      return 8;
+    case INT16_T:
+      return 16;
+    case INT32_T:
+      return 32;
+    case INT64_T:
+      return 64;
+    case BOOL_T:
+      return 1;
+  }
+}
+
+static inline int generate_cast(FILE* file, ASTNode* node, MetaStack* meta, const char** result_name) {
+  // well technically, cast is an unary operator, but not today.
+  assert(node->kind == NK_CAST);
+
+  int status            = 0;
+  static size_t counter = 0;
+  size_t local_counter  = counter;
+  counter++;
+
+  const char* result = NULL;
+  status |= generate_expression(file, node->children, meta, &result);
+
+  Type from = node->children->type;
+  Type to   = node->type;
+
+  int b1 = bit(from.tag);
+  int b2 = bit(to.tag);
+
+  if (from.tag == to.tag) {
+    if (result_name) {
+      *result_name = result;
+      return status;
+    }
+  }
+
+  const char* cmd = b1 < b2 ? (from.tag == BOOL_T ? "zext" : "sext") : ("trunc");
+
+  fprintf(file, "%%cast.%zu = %s %s %s to %s\n", local_counter, cmd, ir_types[from.tag], result, ir_types[to.tag]);
+
+  if (result_name) {
+    char buf[SIZE_T_MAX_DIGITS + 1];
+    snprintf(buf, sizeof(buf) / sizeof(buf[0]), "%zu", local_counter);
+
+    size_t leng = 1 + 4 + 1 + strlen(buf) + 1;
+    char* name  = (char*) smalloc(leng * sizeof(char));
+    snprintf(name, leng, "%%cast.%zu", local_counter);
+
+    *result_name = name;
+  }
+
   return status;
 }
 

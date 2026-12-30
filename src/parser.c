@@ -6,8 +6,6 @@
 #include "parser.h"
 
 #include "./memory/managment.h"
-// #include "hashmap/hashing.h"
-// #include "hashmap/hashmap.h"
 #include "lexer.h"
 
 #include <assert.h>
@@ -83,10 +81,13 @@ static int parse_statement(Parser*, ASTNode**, bool);
 static int parse_if(Parser*, ASTNode**, bool);
 static int parse_while(Parser*, ASTNode**);
 static int parse_block(Parser*, ASTNode**, bool);
+static int parse_cast(Parser*, ASTNode**);
 
 static inline int parse_arg(Parser*, ASTNode**);
 static int parse_function_decl(Parser*, ASTNode**);
 static int parse_function(Parser*, ASTNode**);
+
+static int parse_type(Parser*, Type*);
 
 // creating various nodes
 static inline ASTNode* new_program(size_t, const char*);
@@ -107,8 +108,6 @@ void init_parser(Parser* parser, Lexer* lexer) {
       .lexer = lexer,
       .root  = NULL,
   };
-  // hashmap_cleanup(&parser->identifiers);
-  // hashmap_init(&parser->identifiers, string_hash, string_cmp);
 }
 
 int parse(Parser* parser, const char* source_filename) {
@@ -124,35 +123,32 @@ int parse(Parser* parser, const char* source_filename) {
   // two-star programming
   ASTNode** last_statement = &(program->children);
   do {
+    if (token.kind == TK_ERROR) {
+      advance_token(lexer);
+      peek_token(lexer, &token);
+      continue;
+    }
     status |= parse_function(parser, last_statement);
     if (*last_statement)
       last_statement = &((*last_statement)->next);
     peek_token(lexer, &token);
   } while (token.kind != TK_EOF);
 
-  // if (!program->children) {
-  //   //todo log no statements error
-  //   return status | 1;
-  // }
-  // last_statement = &(program->children);
-  // while ((*last_statement)->next) {
-  //   last_statement = &((*last_statement)->next);
-  // }
-  // if ((*last_statement)->kind != NK_RETURN)
-  //   status |= 1;
-
   return status;
 }
 
 static int parse_return(Parser* parser, ASTNode** node) {
-  Token ret_token;
-  get_token(parser->lexer, &ret_token);
-  assert(ret_token.kind == TK_RETURN);
+  int status = 0;
+  Token token;
+  get_token(parser->lexer, &token);
+  assert(token.kind == TK_RETURN);
 
   ASTNode* ret_node = newNode();
 
-  *ret_node  = (ASTNode) {.kind = NK_RETURN, .offset = ret_token.offset, .children = NULL, .next = NULL};
-  int status = parse_expr(parser, 0, &ret_node->children);
+  *ret_node = (ASTNode) {.kind = NK_RETURN, .offset = token.offset, .children = NULL, .next = NULL};
+  peek_token(parser->lexer, &token);
+  if (token.kind != TK_EOS)
+    status = parse_expr(parser, 0, &ret_node->children);
 
   *node = ret_node;
   return status;
@@ -177,6 +173,17 @@ static int parse_decl(Parser* parser, ASTNode** node) {
     status |= 1;
   }
 
+  // I REALLY NEED some form of expect_token atp
+  // some macros maybe?
+
+  peek_token(lexer, &token);
+  if (token.kind == TK_COLON) {
+    advance_token(lexer);
+    status |= parse_type(parser, &decl_node->children->type);
+  } else {
+    decl_node->children->type = (Type) {.tag = ERROR_T}; // todo INFER_ME type
+  }
+
   peek_token(lexer, &token);
   if (token.kind == TK_OP_ASSIGN) {
     advance_token(lexer);
@@ -185,15 +192,6 @@ static int parse_decl(Parser* parser, ASTNode** node) {
     decl_node->children->next = make_error_node(&token);
     status |= 1;
   }
-
-  // if (!status) {
-  //   const char* key = (const char*) decl_node->children->data.asIndentifier.name;
-  //   if (hashmap_get(&parser->identifiers, key)) {
-  //     status |= 1; //todo log redefinition error
-  //   } else {
-  //     hashmap_insert(&parser->identifiers, key, decl_node);
-  //   }
-  // }
 
   *node = decl_node;
   return status;
@@ -211,6 +209,7 @@ static int parse_if(Parser* parser, ASTNode** node, bool is_loop) {
 
   *if_node = (ASTNode) {
       .kind     = NK_IF,
+      .type     = {.tag = NONTYPED_T},
       .offset   = token.offset,
       .next     = NULL,
       .children = NULL,
@@ -265,6 +264,7 @@ static int parse_while(Parser* parser, ASTNode** node) {
 
   *while_node = (ASTNode) {
       .kind     = NK_WHILE,
+      .type     = {.tag = NONTYPED_T},
       .offset   = token.offset,
       .next     = NULL,
       .children = NULL,
@@ -308,7 +308,7 @@ static int parse_block(Parser* parser, ASTNode** node, bool is_loop) {
   };
 
   ASTNode** last_statement = &(block_node->children);
-  while ((peek_token(lexer, &token), token.kind) != TK_BLOCK_END) {
+  while ((peek_token(lexer, &token), token.kind) != TK_BLOCK_END && token.kind != TK_EOF) {
     status |= parse_statement(parser, last_statement, is_loop);
     if (*last_statement)
       last_statement = &((*last_statement)->next);
@@ -333,12 +333,14 @@ static int parse_expr(Parser* parser, bindingPower min_bp, ASTNode** node) {
     case TK_IDENTIFIER:
       advance_token(lexer);
       lhs = make_identifier_node(&token);
-      // if (!hashmap_get((&parser->identifiers), (const char*) lhs->data.asIndentifier.name))
-      //   status |= 1;
+      break;
+    case TK_CAST:
+      status |= parse_cast(parser, &lhs);
       break;
     case TK_INT_LITERAL:
     case TK_TRUE:
     case TK_FALSE:
+    case TK_STR_LITERAL:
       advance_token(lexer);
       lhs = make_literal_node(&token);
       break;
@@ -491,14 +493,6 @@ static int parse_expr(Parser* parser, bindingPower min_bp, ASTNode** node) {
     res->children = lhs;
     lhs->next     = rhs;
 
-    // if (res->data.asBinaryOperator.kind == BOK_ASSIGN) {
-    //   if (lhs->kind == NK_IDENTIFIER) {
-    //     ASTNode* decl = hashmap_get(&parser->identifiers, (const char*) lhs->data.asIndentifier.name);
-    //     if (!decl || decl->kind != NK_DECLARE || decl->data.asDeclaration.type == DT_VAL)
-    //       status |= 1;
-    //   }
-    // }
-
     lhs = res;
     // continue;
   }
@@ -538,12 +532,10 @@ static int parse_statement(Parser* parser, ASTNode** node, bool is_loop) {
       status |= parse_while(parser, node);
       return status; // no ; needed
     case TK_BREAK:
-      // status |= is_loop ? 0 : 1;
       *node = make_break_node(&token);
       advance_token(lexer);
       break;
     case TK_CONTINUE:
-      // status |= !is_loop;
       *node = make_continue_node(&token);
       advance_token(lexer);
       break;
@@ -559,6 +551,8 @@ static int parse_statement(Parser* parser, ASTNode** node, bool is_loop) {
     case TK_OP_NOT:
     case TK_TRUE:
     case TK_FALSE:
+    case TK_STR_LITERAL:
+    case TK_CAST:
       status |= parse_expr(parser, 0, node);
       break;
 
@@ -581,8 +575,6 @@ static int parse_statement(Parser* parser, ASTNode** node, bool is_loop) {
     case TK_EXTERN:
     case TK_DEF:
 
-    case TK_CAST:
-    case TK_STR_LITERAL:
     case TK_COLON:
     case TK_INT8:
     case TK_INT16:
@@ -627,6 +619,7 @@ static inline int parse_arg(Parser* parser, ASTNode** node) {
 
     *param_node = (ASTNode) {
         .kind               = NK_DECLARE,
+        .type               = {.tag = NONTYPED_T},
         .offset             = token.offset,
         .next               = NULL,
         .children           = NULL,
@@ -636,6 +629,16 @@ static inline int parse_arg(Parser* parser, ASTNode** node) {
     param_node->children = make_identifier_node(&token);
     *node                = param_node;
     advance_token(lexer);
+    peek_token(lexer, &token);
+
+    if (token.kind == TK_COLON) {
+      advance_token(lexer);
+      status |= parse_type(parser, &param_node->children->type);
+    } else {
+      param_node->children->type = (Type) {.tag = ERROR_T};
+      status |= 1;
+    }
+
   } else {
     *node = make_error_node(&token);
     status |= 1;
@@ -668,6 +671,7 @@ static int parse_function_decl(Parser* parser, ASTNode** node) {
 
   *fdecl_node = (ASTNode) {
       .kind                          = NK_FUNC_DECL,
+      .type                          = {.tag = VOID_T},
       .offset                        = start_offset,
       .next                          = NULL,
       .children                      = NULL,
@@ -708,6 +712,15 @@ static int parse_function_decl(Parser* parser, ASTNode** node) {
   }
 
   advance_token(lexer);
+
+  peek_token(lexer, &token);
+  if (token.kind == TK_COLON) {
+    advance_token(lexer);
+    status |= parse_type(parser, &fdecl_node->type);
+  } else {
+    fdecl_node->type = (Type) {.tag = ERROR_T};
+  }
+
   *node = fdecl_node;
   return status;
 }
@@ -731,6 +744,7 @@ static int parse_function(Parser* parser, ASTNode** node) {
 
   *fdef_node = (ASTNode) {
       .kind     = NK_FUNC_DEF,
+      .type     = fdecl_node->type,
       .offset   = fdecl_node->offset,
       .children = fdecl_node,
       .next     = NULL,
@@ -742,12 +756,127 @@ static int parse_function(Parser* parser, ASTNode** node) {
   return status;
 }
 
+static int parse_type(Parser* parser, Type* type) {
+  int status = 0;
+  Token token;
+
+  peek_token(parser->lexer, &token);
+
+  switch (token.kind) {
+    case TK_INT8:
+      *type = (Type) {.tag = INT8_T};
+      break;
+
+    case TK_INT16:
+      *type = (Type) {.tag = INT16_T};
+      break;
+    case TK_INT32:
+      *type = (Type) {.tag = INT32_T};
+      break;
+
+    case TK_INT64:
+      *type = (Type) {.tag = INT64_T};
+      break;
+
+    case TK_BOOL:
+      *type = (Type) {.tag = BOOL_T};
+      break;
+
+    case TK_STRING:
+      *type = (Type) {.tag = STRING_T};
+      break;
+
+    case TK_VOID:
+      *type = (Type) {.tag = VOID_T};
+      break;
+
+    default:
+      *type = (Type) {.tag = ERROR_T};
+      return status | 1;
+  }
+
+  advance_token(parser->lexer);
+  return status;
+}
+
+static int parse_cast(Parser* parser, ASTNode** node) {
+  int status   = 0;
+  Lexer* lexer = parser->lexer;
+
+  Token token;
+  get_token(lexer, &token);
+  assert(token.kind == TK_CAST);
+
+  size_t offset = token.offset;
+  ASTNode* cast = newNode();
+
+  *cast = (ASTNode) {
+      .kind     = NK_CAST,
+      .type     = {.tag = ERROR_T},
+      .offset   = token.offset,
+      .next     = NULL,
+      .children = NULL,
+  };
+
+
+  peek_token(lexer, &token);
+  if (token.kind != TK_OP_LT) {
+    status |= 1;
+    offset = token.offset;
+  } else
+    advance_token(lexer);
+  Type type;
+  status |= parse_type(parser, &type);
+  cast->type = type;
+
+  peek_token(lexer, &token);
+  if (token.kind != TK_OP_GT) {
+    status |= 1;
+    offset = token.offset;
+  } else
+    advance_token(lexer);
+
+
+  peek_token(lexer, &token);
+  if (token.kind != TK_LEFT_PARENTHESIS) {
+    status |= 1;
+    offset = token.offset;
+  } else
+    advance_token(lexer);
+
+  status |= parse_expr(parser, 0, &cast->children);
+
+  peek_token(lexer, &token);
+  if (token.kind != TK_RIGHT_PARENTHESIS) {
+    status |= 1;
+    offset = token.offset;
+  } else
+    advance_token(lexer);
+
+  if (status) {
+    if (cast->children)
+      free(cast->children);
+    cast->children         = make_error_node(&token);
+    cast->children->offset = offset;
+  }
+
+  *node = cast;
+  return status;
+}
+
 // Creating various nodes
 
 static inline ASTNode* new_program(size_t offset, const char* filename) {
   ASTNode* node = (ASTNode*) smalloc(sizeof(ASTNode));
 
-  *node = (ASTNode) {.kind = NK_PROGRAM, .offset = offset, .children = NULL, .next = NULL, .data.asProgram = {.filename = filename}};
+  *node = (ASTNode) {
+      .kind           = NK_PROGRAM,
+      .type           = {.tag = NONTYPED_T},
+      .offset         = offset,
+      .children       = NULL,
+      .next           = NULL,
+      .data.asProgram = {.filename = filename},
+  };
 
   return node;
 }
@@ -757,6 +886,7 @@ static ASTNode* make_error_node(const Token* token) {
 
   *err_node = (ASTNode) {
       .kind     = NK_ERROR,
+      .type     = {.tag = ERROR_T},
       .offset   = token->offset,
       .next     = NULL,
       .children = NULL,
@@ -770,6 +900,7 @@ static inline ASTNode* make_identifier_node(const Token* token) {
 
   *node = (ASTNode) {
       .kind               = NK_IDENTIFIER,
+      .type               = {.tag = ERROR_T},
       .offset             = token->offset,
       .next               = NULL,
       .children           = NULL,
@@ -786,6 +917,7 @@ static inline ASTNode* make_literal_node(const Token* token) {
     case TK_INT_LITERAL:
       *node = (ASTNode) {
           .kind              = NK_INT_LITERAL,
+          .type              = {.tag = ANYINT_T},
           .offset            = token->offset,
           .next              = NULL,
           .children          = NULL,
@@ -796,10 +928,21 @@ static inline ASTNode* make_literal_node(const Token* token) {
     case TK_FALSE:
       *node = (ASTNode) {
           .kind               = NK_BOOL_LITERAL,
+          .type               = {.tag = BOOL_T},
           .offset             = token->offset,
           .next               = NULL,
           .children           = NULL,
           .data.asBoolLiteral = {.value = token->kind == TK_TRUE},
+      };
+      break;
+    case TK_STR_LITERAL:
+      *node = (ASTNode) {
+          .kind                     = NK_STRING_LITERAL,
+          .type                     = {.tag = STRING_T},
+          .offset                   = token->offset,
+          .next                     = NULL,
+          .children                 = NULL,
+          .data.asStringLiteralData = {.str = token->data.str},
       };
       break;
     default:
@@ -816,6 +959,7 @@ static inline ASTNode* make_unary_operator_node(const Token* token) {
 
   *node = (ASTNode) {
       .kind                 = NK_UNARY_OP,
+      .type                 = {.tag = NIL_T},
       .offset               = token->offset,
       .next                 = NULL,
       .children             = NULL,
@@ -829,6 +973,7 @@ static inline ASTNode* make_binary_operator_node(const Token* token, OperatorKin
 
   *node = (ASTNode) {
       .kind                  = NK_BINARY_OP,
+      .type                  = {.tag = NIL_T},
       .offset                = token->offset,
       .next                  = NULL,
       .children              = NULL,
@@ -843,6 +988,7 @@ static inline ASTNode* make_break_node(const Token* token) {
 
   *node = (ASTNode) {
       .kind     = NK_BREAK,
+      .type     = {.tag = NONTYPED_T},
       .offset   = token->offset,
       .next     = NULL,
       .children = NULL,
@@ -856,6 +1002,7 @@ static inline ASTNode* make_continue_node(const Token* token) {
 
   *node = (ASTNode) {
       .kind     = NK_CONTINUE,
+      .type     = {.tag = NONTYPED_T},
       .offset   = token->offset,
       .next     = NULL,
       .children = NULL,
@@ -869,6 +1016,7 @@ static inline ASTNode* make_decl_node(const Token* token) {
 
   *node = (ASTNode) {
       .kind               = NK_DECLARE,
+      .type               = {.tag = NONTYPED_T},
       .offset             = token->offset,
       .next               = NULL,
       .children           = NULL,

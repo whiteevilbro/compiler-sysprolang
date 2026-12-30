@@ -74,6 +74,32 @@ typedef struct {
   bool is_terminal;
 } BranchData;
 
+typedef struct {
+  const char* str;
+} StringLiteralData;
+
+typedef struct {
+  bool imp_ret;
+} FunctionDefData;
+
+typedef struct {
+  enum TypeKind : unsigned char {
+    NIL_T = 0, // shouldn't come up anywhere
+    NONTYPED_T,
+    ERROR_T,
+
+    INT8_T,
+    INT16_T,
+    INT32_T,
+    INT64_T,
+    BOOL_T,
+    STRING_T,
+    VOID_T,
+
+    ANYINT_T, // proper type inferrence placeholder
+  } tag;
+} Type;
+
 typedef struct ASTNode {
   enum NodeKind : unsigned char {
     NK_NIL = 0,
@@ -95,11 +121,15 @@ typedef struct ASTNode {
     NK_INT_LITERAL,
     NK_BOOL_LITERAL,
 
+    NK_STRING_LITERAL,
+    NK_CAST,
+
     NK_IDENTIFIER,
     NK_BINARY_OP,
     NK_UNARY_OP,
   } kind;
 
+  Type type;
   size_t offset;
 
   struct ASTNode* next;
@@ -116,15 +146,14 @@ typedef struct ASTNode {
     ProgramData asProgram;
     FunctionDeclData asFunctionDecl;
     BranchData asBranchData;
+    StringLiteralData asStringLiteralData;
+    FunctionDefData asFunctionDef;
   } data;
 
 } ASTNode;
 
-// HashmapDef(char, ASTNode) StrNodeMap;
-
 typedef struct {
   Lexer* lexer;
-  // StrNodeMap identifiers;
   ASTNode* root;
 } Parser;
 
