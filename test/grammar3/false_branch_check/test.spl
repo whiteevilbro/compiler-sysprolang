@@ -1,0 +1,10 @@
+def main() {
+  val x = 4;
+  if (1) {
+    return 0;
+  }
+  else {
+    x = 5;
+  }
+  return 0;
+}
