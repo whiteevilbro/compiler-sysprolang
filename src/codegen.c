@@ -360,9 +360,10 @@ static inline int generate_binary(FILE* file, ASTNode* node, MetaStack* meta, co
   if (node->data.asBinaryOperator.kind == BOK_ASSIGN)
     return generate_assignment(file, node, meta, result_name);
 
-  const char* cmd = NULL;
-  bool ext_needed = false;
-  char sc_value   = '\0';
+  const char* cmd    = NULL;
+  bool ext_needed    = false;
+  char sc_value      = '\0';
+  const char* sc_cmd = NULL;
   switch (node->data.asBinaryOperator.kind) {
     case BOK_ADD:
       cmd = "add";
@@ -379,10 +380,12 @@ static inline int generate_binary(FILE* file, ASTNode* node, MetaStack* meta, co
     case BOK_AND:
       cmd      = "and";
       sc_value = '0';
+      sc_cmd   = "eq";
       break;
     case BOK_OR:
       cmd      = "or";
       sc_value = '1';
+      sc_cmd   = "ne";
       break;
     case BOK_EQ:
       cmd        = "icmp eq";
@@ -426,7 +429,7 @@ static inline int generate_binary(FILE* file, ASTNode* node, MetaStack* meta, co
   if (sc_value) {
     fprintf(file, "br label %%.scstart.%zu\n", local_counter);
     fprintf(file, "\n.scstart.%zu:\n", local_counter);
-    fprintf(file, "%%.sctmp.%zu = icmp eq i64 %c, %s\n", local_counter, sc_value, lhs_name);
+    fprintf(file, "%%.sctmp.%zu = icmp %s i64 0, %s\n", local_counter, sc_cmd, lhs_name);
     fprintf(file, "br i1 %%.sctmp.%zu, label %%.scskip.%zu, label %%.sccont.%zu\n", local_counter, local_counter, local_counter);
     fprintf(file, "\n.sccont.%zu:\n", local_counter);
   }
