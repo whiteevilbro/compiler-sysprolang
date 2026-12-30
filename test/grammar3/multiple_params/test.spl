@@ -1,0 +1,8 @@
+def foo(a, b) {
+  return 0;
+}
+
+def main() {
+  foo(bar(), 4);
+  return 0;
+}
