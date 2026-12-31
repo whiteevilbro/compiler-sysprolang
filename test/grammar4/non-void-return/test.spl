@@ -1,0 +1,7 @@
+def f(): Void {
+    return 1;
+}
+def main(): Int64 {
+    f();
+    return 0;
+}
