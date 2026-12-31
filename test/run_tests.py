@@ -65,7 +65,7 @@ GOLDEN_TO_STAGE["out.bc"] = "llvm"
 # so that existing stdout files continue to be discovered as 'run' stage
 GOLDEN_TO_STAGE["stdout"] = "run"
 
-DEFAULT_TIMEOUT = 30.0
+DEFAULT_TIMEOUT = 10.0
 DIFF_MAX_LINES = 30
 
 # Canonical stage order for discovery sorting and output grouping
