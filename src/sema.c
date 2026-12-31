@@ -221,10 +221,14 @@ static inline int check_return(Checker* checker, ASTNode* node) {
   if (node->children)
     status |= check_expr(checker, node->children);
   checker->is_terminated |= true;
-  if (checker->return_type.tag != VOID_T)
+  if (checker->return_type.tag != VOID_T) {
     if (!node->children || !same_type(checker->return_type, node->children->type)) {
       status |= 1;
     }
+  } else {
+    if (node->children)
+      status |= 1;
+  }
   if (node->children && node->children->type.tag == ANYINT_T) {
     infer_ints(node->children, checker->return_type);
   }

@@ -455,7 +455,7 @@ static inline int makeStringToken(Lexer* lexer) {
         ch = '\\';
         break;
       case '"':
-        ch = '\\';
+        ch = '\"';
         break;
       default:
         status |= 4;

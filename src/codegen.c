@@ -407,7 +407,7 @@ static inline int generate_binary(FILE* file, ASTNode* node, MetaStack* meta, co
     return generate_assignment(file, node, meta, result_name);
 
   const char* cmd    = NULL;
-  bool ext_needed    = false;
+  // bool ext_needed    = false;
   char sc_value      = '\0';
   const char* sc_cmd = NULL;
   switch (node->data.asBinaryOperator.kind) {
@@ -475,11 +475,7 @@ static inline int generate_binary(FILE* file, ASTNode* node, MetaStack* meta, co
   if (sc_value) {
     fprintf(file, "br label %%.scstart.%zu\n", local_counter);
     fprintf(file, "\n.scstart.%zu:\n", local_counter);
-<<<<<<< HEAD
-    fprintf(file, "%%.sctmp.%zu = icmp eq i1 %c, %s\n", local_counter, sc_value, lhs_name);
-=======
-    fprintf(file, "%%.sctmp.%zu = icmp %s i64 0, %s\n", local_counter, sc_cmd, lhs_name);
->>>>>>> grammar3
+    fprintf(file, "%%.sctmp.%zu = icmp %s i1 0, %s\n", local_counter, sc_cmd, lhs_name);
     fprintf(file, "br i1 %%.sctmp.%zu, label %%.scskip.%zu, label %%.sccont.%zu\n", local_counter, local_counter, local_counter);
     fprintf(file, "\n.sccont.%zu:\n", local_counter);
   }
@@ -694,6 +690,40 @@ static inline int generate_call(FILE* file, ASTNode* node, MetaStack* meta, cons
   return status;
 }
 
+static char* sputs(const char* src, char* dst) {
+  while (*src) {
+    *dst = *src;
+    src++;
+    dst++;
+  }
+  return dst;
+}
+
+static inline void print_escape(char* dest, const char* str) {
+  while (*str) {
+    switch (*str) {
+      case '\n':
+        dest = sputs("\\0A", dest);
+        break;
+      case '\t':
+        dest = sputs("\\09", dest);
+        break;
+      case '\\':
+        dest = sputs("\\\\", dest);
+        break;
+      case '\"':
+        dest = sputs("\\22", dest);
+        break;
+      default:
+        *dest = *str;
+        dest++;
+        break;
+    }
+    str++;
+  }
+  *dest = '\0';
+}
+
 static inline int generate_string_literal(FILE* file, ASTNode* node, const char** result_name) {
   assert(node->kind == NK_STRING_LITERAL);
 
@@ -704,9 +734,14 @@ static inline int generate_string_literal(FILE* file, ASTNode* node, const char*
 
   const char* str   = node->data.asStringLiteralData.str;
   unsigned long len = strlen(str) + 1;
-  const char* s     = (const char*) smalloc(sizeof(char) * (1 + 3 + 1 + SIZE_T_MAX_DIGITS + 3 + 8 + 2 + SIZE_T_MAX_DIGITS + 3 + 2 + 1 + 1 + 2 + len + 3 + 1 + 10));
+  char* estr        = (char*) smalloc(sizeof(char) * (len * 4));
+  print_escape(estr, str);
+  unsigned long elen = strlen(estr) + 1;
+
+  const char* s = (const char*) smalloc(sizeof(char) * (1 + 3 + 1 + SIZE_T_MAX_DIGITS + 3 + 8 + 2 + SIZE_T_MAX_DIGITS + 3 + 2 + 1 + 1 + 2 + elen + 3 + 1 + 10));
   vecPush(&strings, s);
-  sprintf((char*) s, "@str.%zu = constant [%lu x i8] c\"%s\\00\"\n", local_counter, len, str);
+  sprintf((char*) s, "@str.%zu = constant [%lu x i8] c\"%s\\00\"\n", local_counter, len, estr);
+  free((void*) estr);
   fprintf(file, "%%strp.%zu = getelementptr inbounds [%lu x i8], ptr @str.%zu, i32 0, i32 0\n", local_counter, len, local_counter);
 
   if (result_name) {
